@@ -479,3 +479,40 @@ test('chile: boleta y factura', async () => {
     await client.close();
   }
 });
+
+test('chile: gastos', async () => {
+  assert.equal((await call('POST', '/api/login', { email: 'o@x.com', password: 'password123' })).status, 200);
+  const create = async (data) => {
+    const r = await call('POST', '/api/expenses', data);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    return r.body;
+  };
+  const rent = await create({ date: '2026-10-05', category: 'Arriendo', doc_type: 'factura', net: 500000 });
+  assert.deepEqual([rent.net, rent.iva, rent.total, rent.iva_credit], [500000, 95000, 595000, 1]);
+  const invoice = await create({ date: '2026-10-06', doc_type: 'factura', total: 11900, supplier_name: 'Proveedor', supplier_rut: '76.086.428-5' });
+  assert.deepEqual([invoice.net, invoice.iva, invoice.supplier_rut], [10000, 1900, '76086428-5']);
+  const receipt = await create({ date: '2026-10-07', doc_type: 'boleta', total: 8990, iva_credit: 1 });
+  assert.deepEqual([receipt.net, receipt.iva, receipt.iva_credit, receipt.deductible], [8990, 0, 0, 1]);
+  const undocumented = await create({ date: '2026-10-08', doc_type: 'sin_documento', total: 3000 });
+  assert.equal(undocumented.deductible, 0);
+  const exempt = await create({ date: '2026-10-09', doc_type: 'factura_exenta', net: 4000, iva: 760, iva_credit: 1, po_id: 1, is_inventory: 1 });
+  assert.deepEqual([exempt.net, exempt.iva, exempt.total, exempt.iva_credit, exempt.po_id, exempt.is_inventory], [4000, 0, 4000, 0, null, 0]);
+  for (const data of [{ date: '' }, { date: '2026-02-30' }, { supplier_rut: '1-1' }, { total: 0 }, { total: 'NaN' }]) {
+    assert.equal((await call('POST', '/api/expenses', { date: '2026-10-09', doc_type: 'boleta', total: 1000, ...data })).status, 400);
+  }
+  const listed = await call('GET', '/api/expenses?from=2026-10-05&to=2026-10-06&category=Arriendo&q=Arriendo&limit=1');
+  assert.deepEqual(listed.body.map((e) => e.id), [rent.id]);
+  const edit = await call('PUT', `/api/expenses/${invoice.id}`, { id: rent.id, iva: 1000, iva_credit: 0, folio: '0010' });
+  assert.equal(edit.status, 200);
+  assert.deepEqual([edit.body.id, edit.body.net, edit.body.iva, edit.body.total, edit.body.iva_credit], [invoice.id, 10000, 1000, 11000, 0]);
+  assert.equal((await call('PUT', `/api/expenses/${invoice.id}`, { description: 'Editado' })).body.iva, 1000);
+  assert.equal((await call('GET', `/api/expenses/${rent.id}`)).body.total, 595000);
+  assert.deepEqual((await call('DELETE', `/api/expenses/${receipt.id}`)).body, { ok: true });
+  assert.equal((await call('GET', `/api/expenses/${receipt.id}`)).status, 404);
+  assert.ok((await call('GET', '/api/expenses?from=2026-10-01&to=2026-10-31')).body.length >= 4);
+  const ownerCookie = cookie;
+  assert.equal((await call('POST', '/api/login', { email: 'tecnico-folio@example.test', password: 'password123' })).status, 200);
+  assert.equal((await call('GET', '/api/expenses')).status, 403);
+  assert.equal((await call('POST', '/api/expenses', {})).status, 403);
+  cookie = ownerCookie;
+});

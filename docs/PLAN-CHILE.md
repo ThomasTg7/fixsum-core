@@ -466,7 +466,7 @@ Reglas de normalización (`saveExpense`):
 
 Además: `date` es obligatoria (`YYYY-MM-DD`); `supplier_rut`, si viene, debe ser válido y se guarda limpio; los montos deben ser > 0; todo se redondea con `money`. Las escrituras van en `tx()` con `audit()`.
 
-- [ ] **Paso 1: tests que fallan** (`test('chile: gastos', ...)`):
+- [x] **Paso 1: tests que fallan** (`test('chile: gastos', ...)`):
 ```js
 let e = (await call('POST', '/api/expenses', { date: '2026-10-05', category: 'Arriendo', doc_type: 'factura', net: 500000 })).body;
 assert.deepEqual([e.net, e.iva, e.total, e.iva_credit], [500000, 95000, 595000, 1]);
@@ -480,9 +480,9 @@ assert.equal((await call('POST', '/api/expenses', { doc_type: 'boleta', total: 1
 assert.equal((await call('POST', '/api/expenses', { date: '2026-10-09', doc_type: 'boleta', total: 1000, supplier_rut: '1-1' })).status, 400);
 assert.ok((await call('GET', '/api/expenses?from=2026-10-01&to=2026-10-31')).body.length >= 4);
 ```
-- [ ] **Paso 2:** `npm test`. Esperado: FAIL.
-- [ ] **Paso 3:** implementa la migración, `src/finance.js` y las rutas en `src/api.js` siguiendo el patrón `add(method, path, role, handler)`, con los ids de ruta por sobre el body (regla 5 de `AGENTS.md`).
-- [ ] **Paso 4:** `npm test` PASS. Commit `feat: registro de gastos con IVA crédito`.
+- [x] **Paso 2:** `npm test`. Esperado: FAIL.
+- [x] **Paso 3:** implementa la migración, `src/finance.js` y las rutas en `src/api.js` siguiendo el patrón `add(method, path, role, handler)`, con los ids de ruta por sobre el body (regla 5 de `AGENTS.md`).
+- [x] **Paso 4:** `npm test` PASS. Commit `feat: registro de gastos con IVA crédito`.
 
 ### Tarea 6.2: Factura del proveedor al recibir una OC
 

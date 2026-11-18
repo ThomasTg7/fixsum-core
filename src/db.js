@@ -157,6 +157,16 @@ const MIGRATIONS = [
   `
   ALTER TABLE invoices ADD COLUMN tax_rate REAL;
   `,
+  `
+  CREATE TABLE expenses (
+    id INTEGER PRIMARY KEY, date TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'Otros', description TEXT NOT NULL DEFAULT '',
+    supplier_name TEXT NOT NULL DEFAULT '', supplier_rut TEXT NOT NULL DEFAULT '', doc_type TEXT NOT NULL DEFAULT 'factura',
+    folio TEXT NOT NULL DEFAULT '', net REAL NOT NULL DEFAULT 0, iva REAL NOT NULL DEFAULT 0, total REAL NOT NULL DEFAULT 0,
+    iva_credit INTEGER NOT NULL DEFAULT 0, deductible INTEGER NOT NULL DEFAULT 1, is_inventory INTEGER NOT NULL DEFAULT 0,
+    po_id INTEGER REFERENCES purchase_orders(id), payment_method TEXT NOT NULL DEFAULT '', user_id INTEGER,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+  CREATE INDEX idx_expenses_date ON expenses(date);
+  `,
 ];
 
 function migrate() {

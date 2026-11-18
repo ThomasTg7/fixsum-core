@@ -2,6 +2,7 @@
 // Framework-free: takes a standard Request, returns a standard Response — runs on Node.js and Cloudflare.
 const S = require('./services');
 const A = require('./auth');
+const F = require('./finance');
 const { seedDemo } = require('./seed');
 
 const COOKIE = 'orp_session';
@@ -110,6 +111,11 @@ add('POST', '/appointments', 'tech', (c) => S.bookAppointment(c.body, c.user));
 add('PUT', '/appointments/:id', 'tech', (c) => S.updateAppointment(c.id, c.body));
 
 add('GET', '/reports', 'manager', (c) => S.report(c.query));
+add('GET', '/expenses', 'manager', (c) => F.listExpenses(c.query));
+add('GET', '/expenses/:id', 'manager', (c) => F.getExpense(c.id));
+add('POST', '/expenses', 'manager', (c) => F.saveExpense(c.body, c.user));
+add('PUT', '/expenses/:id', 'manager', (c) => F.saveExpense(c.body, c.user, c.id));
+add('DELETE', '/expenses/:id', 'manager', (c) => F.deleteExpense(c.id, c.user));
 
 // ------------------------------------------------------------------ dispatcher
 const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data ?? { ok: true }), { status, headers: { 'Content-Type': 'application/json', ...headers } });

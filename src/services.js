@@ -110,6 +110,9 @@ const DEFAULT_SETTINGS = {
   supplier_search_enabled: false,
   supplier_search_name: '',
   supplier_search_url: '',
+  expense_categories: ['Arriendo', 'Servicios básicos', 'Internet y telefonía', 'Repuestos e insumos (inventario)',
+    'Herramientas y equipos', 'Publicidad', 'Transporte y envíos', 'Contador y asesorías',
+    'Comisiones bancarias y POS', 'Mantención del local', 'Software y suscripciones', 'Otros'],
   repair_types: ['Cambio de pantalla', 'Cambio de batería', 'Puerto de carga', 'Tapa trasera', 'Cámara', 'Daño por líquido', 'Diagnóstico', 'Recuperación de datos', 'Software', 'Otro'],
   ticket_custom_fields: [],      // extra fields on every ticket, e.g. ["VIN", "Mileage", "Color"]
   commission_basis: 'profit',    // 'profit' (revenue − parts cost) or 'revenue' (before tax)
@@ -150,7 +153,7 @@ function updateSettings(patch) {
     });
   }
   if ('commission_basis' in patch && !['profit', 'revenue'].includes(patch.commission_basis)) throw new AppError('commission_basis debe ser profit o revenue');
-  const LISTS = ['ticket_statuses', 'closed_statuses', 'notify_statuses', 'checklist', 'repair_types', 'ticket_custom_fields'];
+  const LISTS = ['ticket_statuses', 'closed_statuses', 'notify_statuses', 'checklist', 'repair_types', 'ticket_custom_fields', 'expense_categories'];
   for (const k of LISTS) {
     if (!(k in patch)) continue;
     if (!Array.isArray(patch[k])) throw new AppError(`${k} debe ser una lista`);
@@ -1009,6 +1012,7 @@ function dashboard() {
 
 module.exports = {
   READY_STATUS, CANCELLED_STATUS,
+  money, lim,
   friendlyError, importItems,
   AppError, getSettings, updateSettings, DEFAULT_SETTINGS, audit,
   searchCustomers, getCustomer, saveCustomer, addStoreCredit,
