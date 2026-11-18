@@ -9,12 +9,12 @@ const { splitGross } = require('./chile');
 function friendlyError(e) {
   if (e instanceof AppError) return e;
   const m = String(e?.message || '');
-  if (/UNIQUE constraint failed: items\.sku/i.test(m)) return new AppError('An item with that SKU already exists');
-  if (/UNIQUE constraint failed: items\.barcode/i.test(m)) return new AppError('An item with that barcode already exists');
-  if (/UNIQUE constraint failed: users\.email/i.test(m)) return new AppError('A user with that email already exists');
-  if (/UNIQUE constraint failed/i.test(m)) return new AppError('That record already exists');
-  if (/FOREIGN KEY constraint failed/i.test(m)) return new AppError('This refers to a customer, item or record that does not exist');
-  if (/NOT NULL constraint failed|CHECK constraint failed|datatype mismatch/i.test(m)) return new AppError('Some required information is missing or invalid');
+  if (/UNIQUE constraint failed: items\.sku/i.test(m)) return new AppError('Ya existe un ítem con ese SKU');
+  if (/UNIQUE constraint failed: items\.barcode/i.test(m)) return new AppError('Ya existe un ítem con ese código de barras');
+  if (/UNIQUE constraint failed: users\.email/i.test(m)) return new AppError('Ya existe un usuario con ese correo');
+  if (/UNIQUE constraint failed/i.test(m)) return new AppError('Ese registro ya existe');
+  if (/FOREIGN KEY constraint failed/i.test(m)) return new AppError('El cliente, ítem o registro indicado no existe');
+  if (/NOT NULL constraint failed|CHECK constraint failed|datatype mismatch/i.test(m)) return new AppError('Faltan datos obligatorios o hay datos inválidos');
   return null;
 }
 class AppError extends Error {
@@ -23,13 +23,13 @@ class AppError extends Error {
     this.status = status;
   }
 }
-const notFound = (what) => new AppError(`${what} not found`, 404);
+const notFound = (message) => new AppError(message, 404);
 const money = (n) => Math.round(Number(n) || 0);
 // Coerce untrusted input to a number (never store text in numeric columns).
 const num = (v, def = 0) => { const n = Number(v); return Number.isFinite(n) ? n : def; };
 const int = (v, def = 0) => Math.trunc(num(v, def));
 const lim = (v, def) => Math.min(Math.max(int(v, def), 1), 5000);
-const posQty = (v) => { const n = num(v, 1); if (!(n > 0)) throw new AppError('Quantity must be greater than zero'); return n; };
+const posQty = (v) => { const n = num(v, 1); if (!(n > 0)) throw new AppError('La cantidad debe ser mayor que cero'); return n; };
 const isDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
 const dateOnly = (v) => (v ? String(v).slice(0, 10) : '');
 // The shop's local time. Timestamps are stored in UTC; reports and "today" use the shop's time zone.
@@ -132,32 +132,32 @@ function getSettings() {
 }
 function updateSettings(patch) {
   if ('webhooks' in patch) {
-    if (!Array.isArray(patch.webhooks)) throw new AppError('webhooks must be a list');
+    if (!Array.isArray(patch.webhooks)) throw new AppError('webhooks debe ser una lista');
     patch.webhooks = patch.webhooks.filter((h) => h && h.url).map((h) => {
-      if (!/^https:\/\//i.test(h.url)) throw new AppError(`Webhook URL must start with https:// (${h.url})`);
+      if (!/^https:\/\//i.test(h.url)) throw new AppError(`La URL del webhook debe comenzar con https:// (${h.url})`);
       const events = (h.events || ['*']).filter((e) => e === '*' || WEBHOOK_EVENTS.includes(e));
       return { url: String(h.url).trim(), events: events.length ? events : ['*'] };
     });
   }
-  if ('commission_basis' in patch && !['profit', 'revenue'].includes(patch.commission_basis)) throw new AppError('commission_basis must be profit or revenue');
+  if ('commission_basis' in patch && !['profit', 'revenue'].includes(patch.commission_basis)) throw new AppError('commission_basis debe ser profit o revenue');
   const LISTS = ['ticket_statuses', 'closed_statuses', 'notify_statuses', 'checklist', 'repair_types', 'ticket_custom_fields'];
   for (const k of LISTS) {
     if (!(k in patch)) continue;
-    if (!Array.isArray(patch[k])) throw new AppError(`${k} must be a list`);
+    if (!Array.isArray(patch[k])) throw new AppError(`${k} debe ser una lista`);
     patch[k] = [...new Set(patch[k].map((x) => String(x).trim()).filter(Boolean))];
   }
   const cur = getSettings();
   const statuses = patch.ticket_statuses || cur.ticket_statuses;
-  if (!statuses.length) throw new AppError('You need at least one ticket status');
+  if (!statuses.length) throw new AppError('Agrega al menos un estado de orden de trabajo');
   for (const k of ['closed_statuses', 'notify_statuses']) {
     const bad = (patch[k] || cur[k]).filter((x) => !statuses.includes(x));
-    if (bad.length && k in patch) throw new AppError(`${k} contains unknown statuses: ${bad.join(', ')}`);
+    if (bad.length && k in patch) throw new AppError(`${k} contiene estos estados desconocidos (${bad.join(', ')})`);
     if (bad.length) patch[k] = cur[k].filter((x) => statuses.includes(x));
   }
-  for (const k of ['tax_rate', 'default_warranty_days', 'diagnostic_fee']) if (k in patch) { patch[k] = num(patch[k]); if (patch[k] < 0) throw new AppError(`${k} cannot be negative`); }
-  if ('timezone' in patch) { try { new Intl.DateTimeFormat('en-US', { timeZone: patch.timezone }); } catch { throw new AppError('Unknown time zone'); } }
-  if ('currency' in patch) { patch.currency = String(patch.currency).trim().toUpperCase(); if (!/^[A-Z]{3}$/.test(patch.currency)) throw new AppError('Currency must be a 3-letter code like USD'); }
-  if ('public_url' in patch && patch.public_url && !/^https?:\/\/[^\s"'<>]+$/i.test(patch.public_url)) throw new AppError('Public URL must start with https://');
+  for (const k of ['tax_rate', 'default_warranty_days', 'diagnostic_fee']) if (k in patch) { patch[k] = num(patch[k]); if (patch[k] < 0) throw new AppError(`${k} debe ser cero o mayor`); }
+  if ('timezone' in patch) { try { new Intl.DateTimeFormat('en-US', { timeZone: patch.timezone }); } catch { throw new AppError('Zona horaria desconocida'); } }
+  if ('currency' in patch) { patch.currency = String(patch.currency).trim().toUpperCase(); if (!/^[A-Z]{3}$/.test(patch.currency)) throw new AppError('La moneda debe ser un código de tres letras, como CLP'); }
+  if ('public_url' in patch && patch.public_url && !/^https?:\/\/[^\s"'<>]+$/i.test(patch.public_url)) throw new AppError('La URL pública debe comenzar con http:// o https://');
   tx(() => {
     for (const [k, v] of Object.entries(patch)) {
       if (!Object.prototype.hasOwnProperty.call(DEFAULT_SETTINGS, k) || FIXED_SETTINGS.includes(k)) continue;
@@ -193,16 +193,16 @@ function searchCustomers({ q = '', limit = 50 } = {}) {
 }
 function getCustomer(id) {
   const c = get('SELECT * FROM customers WHERE id = ?', id);
-  if (!c) throw notFound('Customer');
+  if (!c) throw notFound('Cliente no encontrado');
   c.tickets = all('SELECT id, number, status, brand, model, issue, created_at FROM tickets WHERE customer_id = ? ORDER BY id DESC', id);
   c.invoices = all('SELECT id, number, status, total, paid, created_at FROM invoices WHERE customer_id = ? ORDER BY id DESC', id);
   return c;
 }
 function saveCustomer(data, id = null) {
   const f = ['first_name', 'last_name', 'phone', 'email', 'company', 'address', 'notes'];
-  if (!id && !data.first_name) throw new AppError('first_name is required');
+  if (!id && !data.first_name) throw new AppError('Ingresa first_name');
   if (id) {
-    if (!get('SELECT 1 FROM customers WHERE id = ?', id)) throw notFound('Customer');
+    if (!get('SELECT 1 FROM customers WHERE id = ?', id)) throw notFound('Cliente no encontrado');
     const sets = f.filter((k) => k in data);
     if (sets.length) run(`UPDATE customers SET ${sets.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, ...sets.map((k) => String(data[k] ?? '')), id);
     return getCustomer(id);
@@ -227,7 +227,7 @@ function searchItems({ q = '', kind = '', low = false, limit = 200 } = {}) {
 }
 function getItem(id) {
   const i = get('SELECT * FROM items WHERE id = ?', id);
-  if (!i) throw notFound('Item');
+  if (!i) throw notFound('Ítem no encontrado');
   i.moves = all('SELECT * FROM stock_moves WHERE item_id = ? ORDER BY id DESC LIMIT 50', id);
   i.serials = all("SELECT * FROM serials WHERE item_id = ? ORDER BY id DESC LIMIT 200", id);
   return i;
@@ -237,12 +237,12 @@ function saveItem(data, id = null, actor) {
   const val = (k) => (['cost', 'price', 'min_stock'].includes(k) ? Number(data[k]) || 0 : k === 'taxable' ? (data[k] === false || data[k] === 0 ? 0 : 1) : k === 'sku' ? (data[k] ? String(data[k]) : null) : String(data[k] ?? ''));
   return tx(() => {
     if (id) {
-      if (!get('SELECT 1 FROM items WHERE id = ?', id)) throw notFound('Item');
+      if (!get('SELECT 1 FROM items WHERE id = ?', id)) throw notFound('Ítem no encontrado');
       const sets = f.filter((k) => k in data);
       if (sets.length) run(`UPDATE items SET ${sets.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, ...sets.map(val), id);
       return getItem(id);
     }
-    if (!data.name) throw new AppError('name is required');
+    if (!data.name) throw new AppError('Ingresa name');
     if (!data.kind) data.kind = 'part';
     if (!data.sku) data.sku = 'SKU' + Date.now().toString(36).toUpperCase() + crypto.randomBytes(2).toString('hex').toUpperCase();
     const r = run(`INSERT INTO items (${f.join(',')}) VALUES (${f.map(() => '?').join(',')})`, ...f.map(val));
@@ -257,9 +257,9 @@ function deleteItem(id) {
 }
 function adjustStock({ item_id, qty, reason = 'Adjustment', ref = '' }, actor) {
   qty = num(qty, NaN);
-  if (!Number.isFinite(qty) || qty === 0) throw new AppError('Quantity must be a non-zero number');
+  if (!Number.isFinite(qty) || qty === 0) throw new AppError('La cantidad debe ser un número distinto de cero');
   const item = get('SELECT * FROM items WHERE id = ?', item_id);
-  if (!item) throw notFound('Item');
+  if (!item) throw notFound('Ítem no encontrado');
   if (item.kind === 'service') return item;
   run('UPDATE items SET stock = stock + ? WHERE id = ?', qty, item_id);
   run('INSERT INTO stock_moves (item_id, qty, reason, ref, user_id) VALUES (?, ?, ?, ?, ?)', item_id, qty, reason, ref, actor?.id || null);
@@ -269,17 +269,17 @@ function adjustStock({ item_id, qty, reason = 'Adjustment', ref = '' }, actor) {
 }
 // CSV import: all rows or none, with the failing row named.
 function importItems(items, actor) {
-  if (!Array.isArray(items)) throw new AppError('items must be a list');
+  if (!Array.isArray(items)) throw new AppError('items debe ser una lista');
   return tx(() => items.map((it, i) => {
-    try { return saveItem(it, null, actor); } catch (e) { const f = friendlyError(e); if (!f) throw e; throw new AppError(`Row ${i + 1}: ${f.message}. Nothing was imported.`); }
+    try { return saveItem(it, null, actor); } catch (e) { const f = friendlyError(e); if (!f) throw e; throw new AppError(`Hay un problema en la fila ${i + 1}. ${f.message}. Se canceló la importación.`); }
   }));
 }
 function stockCount({ counts } = {}, actor) {
-  if (!Array.isArray(counts)) throw new AppError('counts must be a list of { item_id, counted }');
+  if (!Array.isArray(counts)) throw new AppError('counts debe ser una lista de objetos { item_id, counted }');
   // counts: [{item_id, counted}] — sets stock to the physical count and logs the difference
   return tx(() => counts.filter((c) => c.counted !== '' && c.counted !== null && Number.isFinite(Number(c.counted))).map(({ item_id, counted }) => {
     const item = get('SELECT stock FROM items WHERE id = ?', item_id);
-    if (!item) throw notFound('Item');
+    if (!item) throw notFound('Ítem no encontrado');
     const diff = Number(counted) - item.stock;
     return diff ? adjustStock({ item_id, qty: diff, reason: 'Stock count' }, actor) : get('SELECT * FROM items WHERE id = ?', item_id);
   }));
@@ -369,7 +369,7 @@ function getTicket(idOrNumber) {
             u.name AS assigned_name
      FROM tickets t JOIN customers c ON c.id = t.customer_id LEFT JOIN users u ON u.id = t.assigned_to
      WHERE t.id = ? OR t.number = ?`, Number(idOrNumber) || -1, String(idOrNumber)));
-  if (!t) throw notFound('Ticket');
+  if (!t) throw notFound('Orden de trabajo no encontrada');
   t.notes = all('SELECT n.*, u.name AS user_name FROM ticket_notes n LEFT JOIN users u ON u.id = n.user_id WHERE ticket_id = ? ORDER BY n.id DESC', t.id);
   t.items = all('SELECT * FROM ticket_items WHERE ticket_id = ? ORDER BY id', t.id);
   t.items_total = money(t.items.reduce((a, i) => a + i.qty * i.unit_price, 0));
@@ -384,8 +384,8 @@ function createTicket(data, actor) {
   return tx(() => {
     let customerId = data.customer_id;
     if (!customerId && data.customer) customerId = saveCustomer(data.customer).id;
-    if (!customerId || !get('SELECT 1 FROM customers WHERE id = ?', customerId)) throw new AppError('A valid customer_id (or a new customer) is required');
-    if (data.status && !s.ticket_statuses.includes(data.status)) throw new AppError(`Unknown status. Valid: ${s.ticket_statuses.join(', ')}`);
+    if (!customerId || !get('SELECT 1 FROM customers WHERE id = ?', customerId)) throw new AppError('Ingresa un customer_id válido o agrega un cliente');
+    if (data.status && !s.ticket_statuses.includes(data.status)) throw new AppError(`Estado desconocido. Elige entre ${s.ticket_statuses.join(', ')}`);
     checkTicketFields(data);
     const number = nextNumber('tickets', s.ticket_prefix);
     const tracking = crypto.randomBytes(6).toString('hex');
@@ -399,7 +399,7 @@ function createTicket(data, actor) {
       int(data.warranty_days ?? s.default_warranty_days, s.default_warranty_days), tracking, actor?.id || null, String(data.repair_type || ''), JSON.stringify(cleanCustom(data.custom)),
     );
     const id = Number(r.lastInsertRowid);
-    addNote({ ticket_id: id, type: 'system', body: `Ticket created by ${actor?.name || 'system'}` }, actor);
+    addNote({ ticket_id: id, type: 'system', body: `Orden de trabajo creada por ${actor?.name || 'el sistema'}` }, actor);
     for (const it of data.items || []) addTicketItem({ ticket_id: id, ...it }, actor);
     if (Number(data.deposit?.amount) > 0) addDeposit({ ticket_id: id, ...data.deposit }, actor);
     audit(actor?.name, 'ticket.create', number);
@@ -415,17 +415,17 @@ function cleanCustom(c) {
 }
 // Validates and normalises editable ticket fields in place.
 function checkTicketFields(data) {
-  if ('priority' in data && data.priority && !PRIORITIES.includes(data.priority)) throw new AppError(`priority must be one of ${PRIORITIES.join(', ')}`);
+  if ('priority' in data && data.priority && !PRIORITIES.includes(data.priority)) throw new AppError(`Elige un valor de priority entre ${PRIORITIES.join(', ')}`);
   if ('assigned_to' in data) {
     data.assigned_to = data.assigned_to ? int(data.assigned_to) : null;
-    if (data.assigned_to && !get('SELECT 1 FROM users WHERE id = ?', data.assigned_to)) throw new AppError('Unknown technician');
+    if (data.assigned_to && !get('SELECT 1 FROM users WHERE id = ?', data.assigned_to)) throw new AppError('Técnico no encontrado');
   }
-  if ('due_date' in data) { data.due_date = data.due_date ? dateOnly(data.due_date) : null; if (data.due_date && !isDate(data.due_date)) throw new AppError('due_date must be YYYY-MM-DD'); }
+  if ('due_date' in data) { data.due_date = data.due_date ? dateOnly(data.due_date) : null; if (data.due_date && !isDate(data.due_date)) throw new AppError('Usa el formato YYYY-MM-DD en due_date'); }
   if ('estimate' in data) data.estimate = money(data.estimate);
   if ('warranty_days' in data) data.warranty_days = Math.max(0, int(data.warranty_days));
   if ('custom' in data) data.custom = cleanCustom(data.custom);
   for (const k of ['device_type', 'brand', 'model', 'serial', 'passcode', 'issue', 'repair_type']) if (k in data && data[k] != null) data[k] = String(data[k]);
-  if ('signature' in data && data.signature && !/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(data.signature)) throw new AppError('Invalid signature image');
+  if ('signature' in data && data.signature && !/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(data.signature)) throw new AppError('La imagen de la firma debe estar en formato PNG');
 }
 function updateTicket(id, data, actor) {
   const t = getTicket(id);
@@ -441,7 +441,7 @@ function updateTicket(id, data, actor) {
     if ('signature' in data && data.signature) run('UPDATE tickets SET terms_accepted_at = ? WHERE id = ?', now(), t.id);
     if ('assigned_to' in data && data.assigned_to !== t.assigned_to) {
       const u = data.assigned_to ? get('SELECT name FROM users WHERE id = ?', data.assigned_to) : null;
-      addNote({ ticket_id: t.id, type: 'system', body: `Assigned to ${u?.name || 'nobody'}` }, actor);
+      addNote({ ticket_id: t.id, type: 'system', body: u ? `Asignada a ${u.name}` : 'Sin técnico asignado' }, actor);
     }
     if (data.status && data.status !== t.status) setTicketStatus({ ticket_id: t.id, status: data.status }, actor);
     return getTicket(t.id);
@@ -449,26 +449,26 @@ function updateTicket(id, data, actor) {
 }
 function setTicketStatus({ ticket_id, status, notify_customer = true }, actor) {
   const s = getSettings();
-  if (!s.ticket_statuses.includes(status)) throw new AppError(`Unknown status. Valid: ${s.ticket_statuses.join(', ')}`);
+  if (!s.ticket_statuses.includes(status)) throw new AppError(`Estado desconocido. Elige entre ${s.ticket_statuses.join(', ')}`);
   const t = getTicket(ticket_id);
   if (t.status === status) return t;
   const closed = s.closed_statuses.includes(status);
   run('UPDATE tickets SET status = ?, updated_at = ?, closed_at = ? WHERE id = ?', status, now(), closed ? now() : null, t.id);
-  addNote({ ticket_id: t.id, type: 'system', body: `Status: ${t.status} → ${status}` }, actor);
+  addNote({ ticket_id: t.id, type: 'system', body: `La OT pasó de «${t.status}» a «${status}»` }, actor);
   // Closing a ticket stops any running job timers.
   if (closed) for (const x of all('SELECT id FROM ticket_time WHERE ticket_id = ? AND stopped_at IS NULL', t.id)) stopTimerRow(x.id);
   emit('ticket.status_changed', { number: t.number, id: t.id, from: t.status, to: status, tracking_code: t.tracking_code, customer: { name: t.customer_name, phone: t.customer_phone, email: t.customer_email } });
   if (notify_customer && s.notify_statuses.includes(status)) {
     const fresh = getTicket(t.id);
     notify.background(notify.ticketStatus(fresh, s).then((sent) => {
-      if (sent.length) addNote({ ticket_id: t.id, type: 'system', body: `Customer notified (${sent.join(', ')}): ${status}` });
-    }).catch((e) => addNote({ ticket_id: t.id, type: 'system', body: `Notification failed: ${e.message}` })));
+      if (sent.length) addNote({ ticket_id: t.id, type: 'system', body: `Se avisó al cliente del estado «${status}» por ${sent.join(', ')}` });
+    }).catch((e) => addNote({ ticket_id: t.id, type: 'system', body: `Falló la notificación (${e.message})` })));
   }
   return getTicket(t.id);
 }
 function addNote({ ticket_id, type = 'internal', body }, actor) {
-  if (!body) throw new AppError('body is required');
-  if (!['internal', 'diagnostic', 'system'].includes(type)) throw new AppError('type must be internal or diagnostic');
+  if (!body) throw new AppError('Ingresa el texto en body');
+  if (!['internal', 'diagnostic', 'system'].includes(type)) throw new AppError('type debe ser internal o diagnostic');
   run('INSERT INTO ticket_notes (ticket_id, user_id, type, body) VALUES (?, ?, ?, ?)', ticket_id, actor?.id || null, type, body);
   run('UPDATE tickets SET updated_at = ? WHERE id = ?', now(), ticket_id);
   return { ok: true };
@@ -476,11 +476,11 @@ function addNote({ ticket_id, type = 'internal', body }, actor) {
 function addTicketItem({ ticket_id, item_id = null, description, qty = 1, unit_price, kind }, actor) {
   return tx(() => {
     const t = get('SELECT id, number, invoice_id FROM tickets WHERE id = ?', ticket_id);
-    if (!t) throw notFound('Ticket');
-    if (t.invoice_id) throw new AppError('Ticket is already invoiced — void the invoice first to change parts or labor');
+    if (!t) throw notFound('Orden de trabajo no encontrada');
+    if (t.invoice_id) throw new AppError('Anula la venta asociada a la OT antes de cambiar repuestos o mano de obra');
     qty = posQty(qty);
     let item = null;
-    if (item_id) { item = get('SELECT * FROM items WHERE id = ?', item_id); if (!item) throw notFound('Item'); }
+    if (item_id) { item = get('SELECT * FROM items WHERE id = ?', item_id); if (!item) throw notFound('Ítem no encontrado'); }
     run('INSERT INTO ticket_items (ticket_id, item_id, description, qty, unit_price, unit_cost, kind, taxable) VALUES (?,?,?,?,?,?,?,?)',
       ticket_id, item_id, String(description || item?.name || 'Labor'), qty,
       Math.max(0, money(unit_price ?? item?.price ?? 0)), item?.cost ?? 0, kind || (item ? (item.kind === 'service' ? 'labor' : 'part') : 'labor'), item ? item.taxable : 1);
@@ -492,9 +492,9 @@ function addTicketItem({ ticket_id, item_id = null, description, qty = 1, unit_p
 function removeTicketItem({ ticket_id, line_id }, actor) {
   return tx(() => {
     const line = get('SELECT * FROM ticket_items WHERE id = ? AND ticket_id = ?', line_id, ticket_id);
-    if (!line) throw notFound('Line');
+    if (!line) throw notFound('Línea no encontrada');
     const t = get('SELECT number, invoice_id FROM tickets WHERE id = ?', ticket_id);
-    if (t.invoice_id) throw new AppError('Ticket is already invoiced — void the invoice first to change parts or labor');
+    if (t.invoice_id) throw new AppError('Anula la venta asociada a la OT antes de cambiar repuestos o mano de obra');
     if (line.item_id && get("SELECT 1 FROM items WHERE id = ? AND kind <> 'service'", line.item_id)) adjustStock({ item_id: line.item_id, qty: line.qty, reason: 'Removed from repair', ref: t.number }, actor);
     run('DELETE FROM ticket_items WHERE id = ?', line_id);
     return getTicket(ticket_id);
@@ -503,22 +503,22 @@ function removeTicketItem({ ticket_id, line_id }, actor) {
 // ---------------------------------------------------------------- deposits (money taken before the invoice exists)
 function addDeposit({ ticket_id, amount, method = 'cash', reference = '' }, actor) {
   const t = get('SELECT id, number, invoice_id FROM tickets WHERE id = ?', ticket_id);
-  if (!t) throw notFound('Ticket');
-  if (t.invoice_id) throw new AppError('Ticket is already invoiced — take the payment on the invoice instead');
+  if (!t) throw notFound('Orden de trabajo no encontrada');
+  if (t.invoice_id) throw new AppError('Esta OT ya tiene una venta. Registra el pago en la venta');
   const amt = money(amount);
-  if (!(amt > 0)) throw new AppError('Deposit amount must be greater than zero');
-  if (method === 'store_credit') throw new AppError('Use store credit when paying the invoice');
+  if (!(amt > 0)) throw new AppError('El abono debe ser mayor que cero');
+  if (method === 'store_credit') throw new AppError('Usa el saldo a favor al pagar la venta');
   run('INSERT INTO ticket_deposits (ticket_id, method, amount, reference, user_id) VALUES (?,?,?,?,?)', t.id, method, amt, reference, actor?.id || null);
-  addNote({ ticket_id: t.id, type: 'system', body: `Deposit ${amt.toFixed(2)} (${method}) received` }, actor);
+  addNote({ ticket_id: t.id, type: 'system', body: `Abono de $${amt} recibido (${method})` }, actor);
   emit('ticket.deposit', { ticket: t.number, amount: amt, method });
   return getTicket(t.id);
 }
 function removeDeposit({ ticket_id, deposit_id }, actor) {
   const d = get('SELECT * FROM ticket_deposits WHERE id = ? AND ticket_id = ?', deposit_id, ticket_id);
-  if (!d) throw notFound('Deposit');
-  if (d.invoice_id) throw new AppError('Deposit is already applied to an invoice');
+  if (!d) throw notFound('Abono no encontrado');
+  if (d.invoice_id) throw new AppError('El abono ya se aplicó a una venta');
   run('DELETE FROM ticket_deposits WHERE id = ?', d.id);
-  addNote({ ticket_id, type: 'system', body: `Deposit ${d.amount.toFixed(2)} (${d.method}) refunded/removed` }, actor);
+  addNote({ ticket_id, type: 'system', body: `Abono de $${d.amount} retirado (${d.method})` }, actor);
   return getTicket(ticket_id);
 }
 
@@ -530,8 +530,8 @@ function stopTimerRow(id) {
   run('UPDATE ticket_time SET stopped_at = ?, minutes = ? WHERE id = ?', end, Math.max(0, (Date.parse(end) - Date.parse(x.started_at)) / 60000), id);
 }
 function ticketTimer({ ticket_id, action }, actor) {
-  if (!actor?.id) throw new AppError('Timers need a signed-in user');
-  if (!get('SELECT 1 FROM tickets WHERE id = ?', ticket_id)) throw notFound('Ticket');
+  if (!actor?.id) throw new AppError('Inicia sesión para registrar tiempo');
+  if (!get('SELECT 1 FROM tickets WHERE id = ?', ticket_id)) throw notFound('Orden de trabajo no encontrada');
   return tx(() => {
     const running = get('SELECT * FROM ticket_time WHERE user_id = ? AND stopped_at IS NULL', actor.id);
     if (action === 'start') {
@@ -545,12 +545,12 @@ function ticketTimer({ ticket_id, action }, actor) {
 }
 function addManualTime({ ticket_id, minutes, user_id }, actor) {
   const m = Number(minutes);
-  if (!(m > 0)) throw new AppError('minutes must be greater than zero');
+  if (!(m > 0)) throw new AppError('minutes debe ser mayor que cero');
   const uid = int(user_id) || actor?.id;
-  if (!uid) throw new AppError('user_id is required');
-  if (!get('SELECT 1 FROM tickets WHERE id = ?', ticket_id)) throw notFound('Ticket');
-  if (!get('SELECT 1 FROM users WHERE id = ?', uid)) throw new AppError('Unknown technician');
-  if (m > 24 * 60) throw new AppError('That is more than 24 hours — split it into separate entries');
+  if (!uid) throw new AppError('Ingresa user_id');
+  if (!get('SELECT 1 FROM tickets WHERE id = ?', ticket_id)) throw notFound('Orden de trabajo no encontrada');
+  if (!get('SELECT 1 FROM users WHERE id = ?', uid)) throw new AppError('Técnico no encontrado');
+  if (m > 24 * 60) throw new AppError('Divide el tiempo en registros de hasta 24 horas');
   const end = now();
   run('INSERT INTO ticket_time (ticket_id, user_id, started_at, stopped_at, minutes) VALUES (?,?,?,?,?)', ticket_id, uid, new Date(Date.parse(end) - m * 60000).toISOString(), end, m);
   return getTicket(ticket_id);
@@ -562,7 +562,7 @@ function runningTimer(user) {
 
 function publicTicket(code) {
   const t = get('SELECT id FROM tickets WHERE tracking_code = ?', String(code || ''));
-  if (!t) throw notFound('Ticket');
+  if (!t) throw notFound('Orden de trabajo no encontrada');
   const full = getTicket(t.id);
   const s = getSettings();
   return {
@@ -588,26 +588,26 @@ function calcTotals(lines, discount, taxRate) {
 function createInvoice({ customer_id = null, ticket_id = null, lines = [], discount = 0, notes = '', payments = [] }, actor) {
   const s = getSettings();
   return tx(() => {
-    if (!Array.isArray(lines)) throw new AppError('lines must be a list');
-    if (!Array.isArray(payments)) throw new AppError('payments must be a list');
+    if (!Array.isArray(lines)) throw new AppError('lines debe ser una lista');
+    if (!Array.isArray(payments)) throw new AppError('payments debe ser una lista');
     // Lines sent by a client are always retail lines: only the ticket's own parts may skip the stock deduction.
     const clientLines = lines.map((l) => ({ ...(l && typeof l === 'object' ? l : {}), from_ticket: false }));
     let finalLines = clientLines;
     if (ticket_id) {
       const t = getTicket(ticket_id);
-      if (t.invoice_id) throw new AppError(`Ticket already invoiced (${get('SELECT number FROM invoices WHERE id = ?', t.invoice_id)?.number})`);
+      if (t.invoice_id) throw new AppError(`La orden de trabajo ya tiene una venta (${get('SELECT number FROM invoices WHERE id = ?', t.invoice_id)?.number})`);
       ticket_id = t.id;
       customer_id = t.customer_id; // a ticket is always invoiced to its own customer (deposits and credit follow it)
       finalLines = [...t.items.map((i) => ({ item_id: i.item_id, description: i.description, qty: i.qty, unit_price: i.unit_price, unit_cost: i.unit_cost, taxable: i.taxable, from_ticket: true })), ...clientLines];
       if (!finalLines.length && t.estimate) finalLines = [{ description: `Repair ${t.number}: ${t.brand} ${t.model} – ${t.issue}`, qty: 1, unit_price: t.estimate, taxable: 1, from_ticket: true }];
     } else if (customer_id != null && customer_id !== '') {
-      if (!get('SELECT 1 FROM customers WHERE id = ?', int(customer_id, -1))) throw notFound('Customer');
+      if (!get('SELECT 1 FROM customers WHERE id = ?', int(customer_id, -1))) throw notFound('Cliente no encontrado');
       customer_id = int(customer_id);
     } else customer_id = null;
-    if (!finalLines.length) throw new AppError('Invoice needs at least one line');
+    if (!finalLines.length) throw new AppError('Agrega al menos una línea a la venta');
     const norm = finalLines.map((l) => {
       const item = l.item_id ? get('SELECT * FROM items WHERE id = ?', l.item_id) : null;
-      if (l.item_id && !item) throw notFound('Item');
+      if (l.item_id && !item) throw notFound('Ítem no encontrado');
       return {
         item_id: item?.id || null, description: String(l.description || item?.name || 'Item'), qty: l.from_ticket ? num(l.qty, 1) : posQty(l.qty ?? 1),
         unit_price: Math.max(0, money(l.unit_price ?? item?.price ?? 0)), unit_cost: Math.max(0, num(l.unit_cost ?? item?.cost ?? 0)),
@@ -627,7 +627,7 @@ function createInvoice({ customer_id = null, ticket_id = null, lines = [], disco
     }
     if (ticket_id) {
       run('UPDATE tickets SET invoice_id = ? WHERE id = ?', id, ticket_id);
-      addNote({ ticket_id, type: 'system', body: `Invoice ${number} created (${totals.total.toFixed(2)})` }, actor);
+      addNote({ ticket_id, type: 'system', body: `Venta ${number} creada por $${totals.total}` }, actor);
     }
     if (ticket_id) {
       // Deposits taken at check-in become payments on the invoice.
@@ -640,8 +640,8 @@ function createInvoice({ customer_id = null, ticket_id = null, lines = [], disco
       const over = money(get('SELECT paid - total AS o FROM invoices WHERE id = ?', id).o);
       if (over > 0 && customer_id) {
         run('UPDATE customers SET store_credit = store_credit + ? WHERE id = ?', over, customer_id);
-        addNote({ ticket_id, type: 'system', body: `Deposit exceeded the invoice by ${over.toFixed(2)} — added to the customer's store credit` }, actor);
-        audit(actor?.name, 'store_credit', { customer_id, amount: over, reason: `Excess deposit ${number}` });
+        addNote({ ticket_id, type: 'system', body: `Se agregaron $${over} del abono al saldo a favor del cliente` }, actor);
+        audit(actor?.name, 'store_credit', { customer_id, amount: over, reason: `Excedente del abono de la venta ${number}` });
       }
     }
     for (const p of payments) {
@@ -660,7 +660,7 @@ function getInvoice(idOrNumber) {
                           c.address AS customer_address, t.number AS ticket_number, t.warranty_days
                    FROM invoices i LEFT JOIN customers c ON c.id = i.customer_id LEFT JOIN tickets t ON t.id = i.ticket_id
                    WHERE i.id = ? OR i.number = ?`, Number(idOrNumber) || -1, String(idOrNumber));
-  if (!inv) throw notFound('Invoice');
+  if (!inv) throw notFound('Venta no encontrada');
   inv.lines = all('SELECT * FROM invoice_lines WHERE invoice_id = ?', inv.id);
   inv.payments = all('SELECT * FROM payments WHERE invoice_id = ? ORDER BY id', inv.id);
   inv.balance = Math.max(0, money(inv.total - inv.paid));
@@ -686,15 +686,15 @@ function syncPaid(invoiceId) {
 function recordPayment({ invoice_id, method = 'cash', amount, reference = '' }, actor) {
   return tx(() => {
     const inv = getInvoice(invoice_id);
-    if (inv.status === 'void') throw new AppError('Invoice is void');
-    if (!['cash', 'card', 'transfer', 'store_credit', 'other'].includes(method)) throw new AppError('method must be cash, card, transfer, store_credit or other');
+    if (inv.status === 'void') throw new AppError('La venta está anulada');
+    if (!['cash', 'card', 'transfer', 'store_credit', 'other'].includes(method)) throw new AppError('method debe ser cash, card, transfer, store_credit u other');
     const amt = money(amount ?? inv.balance);
-    if (!(amt > 0)) throw new AppError('Payment amount must be greater than zero');
-    if (amt > inv.balance + 0.004) throw new AppError(`Amount is more than the balance due (${inv.balance.toFixed(2)})`);
+    if (!(amt > 0)) throw new AppError('El pago debe ser mayor que cero');
+    if (amt > inv.balance + 0.004) throw new AppError(`El monto supera el saldo pendiente de $${inv.balance}`);
     if (method === 'store_credit') {
-      if (!inv.customer_id) throw new AppError('Attach a customer to use store credit');
+      if (!inv.customer_id) throw new AppError('Asocia un cliente a la venta para usar su saldo a favor');
       const c = get('SELECT store_credit FROM customers WHERE id = ?', inv.customer_id);
-      if (!c || c.store_credit < amt - 0.004) throw new AppError('Not enough store credit');
+      if (!c || c.store_credit < amt - 0.004) throw new AppError('El saldo a favor es insuficiente');
       run('UPDATE customers SET store_credit = store_credit - ? WHERE id = ?', amt, inv.customer_id);
     }
     run('INSERT INTO payments (invoice_id, method, amount, reference, user_id) VALUES (?,?,?,?,?)', inv.id, method, amt, String(reference || ''), actor?.id || null);
@@ -713,7 +713,7 @@ function voidInvoice(id, actor) {
       const deposits = money(inv.payments.filter((p) => p.deposit_id).reduce((a, p) => a + p.amount, 0));
       const granted = money(deposits - inv.total);
       const bal = get('SELECT store_credit FROM customers WHERE id = ?', inv.customer_id)?.store_credit || 0;
-      if (granted > 0 && bal < granted - 0.004) throw new AppError(`Can't void: ${granted.toFixed(2)} of this ticket's deposit became store credit and the customer has already used ${money(granted - bal).toFixed(2)} of it. Void the invoice that used the credit first, or adjust the customer's store credit.`);
+      if (granted > 0 && bal < granted - 0.004) throw new AppError(`Se abonaron $${granted} al saldo a favor y el cliente ya usó $${money(granted - bal)}. Para anular esta venta, anula primero la venta que usó el saldo o ajusta el saldo a favor del cliente.`);
     }
     // Return stock for retail lines (parts copied from a ticket stay on the ticket).
     for (const l of inv.lines) {
@@ -735,7 +735,12 @@ function voidInvoice(id, actor) {
     }
     const refundDue = money(inv.payments.filter((p) => !p.deposit_id && p.method !== 'store_credit').reduce((a, p) => a + p.amount, 0));
     if (refundDue > 0) audit(actor?.name, 'invoice.void.refund_due', { invoice: inv.number, amount: refundDue });
-    if (inv.ticket_id) addNote({ ticket_id: inv.ticket_id, type: 'system', body: `Invoice ${inv.number} voided${credit ? `; ${credit.toFixed(2)} store credit returned` : ''}${refundDue ? `; ${refundDue.toFixed(2)} paid by cash/card — refund the customer or take it on the new invoice` : ''}` }, actor);
+    if (inv.ticket_id) {
+      const notes = [`Venta ${inv.number} anulada.`];
+      if (credit) notes.push(`Se devolvieron $${credit} al saldo a favor.`);
+      if (refundDue) notes.push(`Devuelve $${refundDue} al cliente o aplica ese monto a la nueva venta.`);
+      addNote({ ticket_id: inv.ticket_id, type: 'system', body: notes.join(' ') }, actor);
+    }
     emit('invoice.voided', { number: inv.number });
     audit(actor?.name, 'invoice.void', inv.number);
     return getInvoice(inv.id);
@@ -743,10 +748,10 @@ function voidInvoice(id, actor) {
 }
 function addStoreCredit({ customer_id, amount, reason = '' }, actor) {
   const amt = money(amount);
-  if (!amt) throw new AppError('Amount must be a non-zero number');
+  if (!amt) throw new AppError('El monto debe ser un número distinto de cero');
   const c = get('SELECT store_credit FROM customers WHERE id = ?', customer_id);
-  if (!c) throw notFound('Customer');
-  if (c.store_credit + amt < -0.004) throw new AppError('Store credit cannot go below zero');
+  if (!c) throw notFound('Cliente no encontrado');
+  if (c.store_credit + amt < -0.004) throw new AppError('El saldo a favor debe ser cero o mayor');
   run('UPDATE customers SET store_credit = store_credit + ? WHERE id = ?', amt, customer_id);
   audit(actor?.name, 'store_credit', { customer_id, amount: amt, reason });
   return getCustomer(customer_id);
@@ -760,7 +765,7 @@ function listPOs() {
 }
 function getPO(id) {
   const po = get('SELECT * FROM purchase_orders WHERE id = ?', id);
-  if (!po) throw notFound('Purchase order');
+  if (!po) throw notFound('Orden de compra no encontrada');
   po.lines = all(`SELECT l.*, i.name, i.sku, i.supplier_sku, i.stock FROM po_lines l JOIN items i ON i.id = l.item_id WHERE po_id = ?`, id);
   po.total = money(po.lines.reduce((a, l) => a + l.qty * l.unit_cost, 0));
   return po;
@@ -773,16 +778,16 @@ function createPO({ supplier, notes = '', lines = [] }) {
     const id = Number(r.lastInsertRowid);
     for (const l of lines) {
       const item = get('SELECT cost FROM items WHERE id = ?', l.item_id);
-      if (!item) throw notFound('Item');
+      if (!item) throw notFound('Ítem no encontrado');
       run('INSERT INTO po_lines (po_id, item_id, qty, unit_cost) VALUES (?,?,?,?)', id, l.item_id, posQty(l.qty ?? 1), Math.max(0, num(l.unit_cost ?? item.cost)));
     }
     return getPO(id);
   });
 }
 function setPOStatus(id, status) {
-  if (!['draft', 'ordered', 'cancelled'].includes(status)) throw new AppError('Use receivePO to receive');
+  if (!['draft', 'ordered', 'cancelled'].includes(status)) throw new AppError('Usa receivePO para recepcionar la orden de compra');
   const po = getPO(id);
-  if (['received', 'partial'].includes(po.status)) throw new AppError('This purchase order has already been (partly) received');
+  if (['received', 'partial'].includes(po.status)) throw new AppError('Ya hay una recepción registrada para esta orden de compra');
   run('UPDATE purchase_orders SET status = ? WHERE id = ?', status, id);
   return getPO(id);
 }
@@ -790,15 +795,15 @@ function receivePO({ po_id, lines }, actor) {
   // lines: [{line_id, qty}] — omitted means "receive everything outstanding" (GRN)
   return tx(() => {
     const po = getPO(po_id);
-    if (po.status === 'cancelled') throw new AppError('This purchase order is cancelled');
-    if (po.status === 'received') throw new AppError('This purchase order is already fully received');
+    if (po.status === 'cancelled') throw new AppError('La orden de compra está cancelada');
+    if (po.status === 'received') throw new AppError('La orden de compra ya se recibió completa');
     const todo = lines?.length ? lines : po.lines.map((l) => ({ line_id: l.id, qty: l.qty - l.received_qty }));
     for (const { line_id, qty: rawQty } of todo) {
       const l = po.lines.find((x) => x.id === Number(line_id));
-      if (!l) throw new AppError(`Line ${line_id} is not on this purchase order`);
+      if (!l) throw new AppError(`La línea ${line_id} no pertenece a esta orden de compra`);
       const qty = num(rawQty);
       if (qty === 0) continue;
-      if (qty < 0) throw new AppError('Received quantity cannot be negative');
+      if (qty < 0) throw new AppError('La cantidad recibida debe ser cero o mayor');
       run('UPDATE po_lines SET received_qty = received_qty + ? WHERE id = ?', qty, line_id);
       adjustStock({ item_id: l.item_id, qty, reason: 'PO received', ref: po.number }, actor);
       if (l.unit_cost) run('UPDATE items SET cost = ? WHERE id = ?', l.unit_cost, l.item_id);
@@ -834,7 +839,7 @@ function listAppointments({ from = '', to = '' } = {}) {
               ORDER BY a.starts_at`, dateOnly(from), dateOnly(from), dateOnly(to), dateOnly(to));
 }
 function bookAppointment({ customer_id = null, name = '', phone = '', starts_at, minutes = 30, title = '', notes = '', source = 'staff' }, actor) {
-  if (!starts_at || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(starts_at)) throw new AppError('starts_at is required as local date-time, e.g. 2026-11-05T14:30');
+  if (!starts_at || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(starts_at)) throw new AppError('Ingresa la fecha y hora local en starts_at, por ejemplo 2026-11-05T14:30');
   starts_at = String(starts_at).slice(0, 16);
   minutes = Math.max(5, int(minutes, 30));
   if (!customer_id && phone) customer_id = get("SELECT id FROM customers WHERE replace(phone,'-','') = replace(?,'-','')", phone)?.id || null;
@@ -846,10 +851,10 @@ function bookAppointment({ customer_id = null, name = '', phone = '', starts_at,
   return appt;
 }
 function updateAppointment(id, data) {
-  if ('status' in data && !['booked', 'done', 'cancelled', 'no_show'].includes(data.status)) throw new AppError('status must be booked, done, cancelled or no_show');
-  if ('starts_at' in data && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(data.starts_at)) throw new AppError('starts_at must look like 2026-11-05T14:30');
+  if ('status' in data && !['booked', 'done', 'cancelled', 'no_show'].includes(data.status)) throw new AppError('status debe ser booked, done, cancelled o no_show');
+  if ('starts_at' in data && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(data.starts_at)) throw new AppError('Usa el formato de fecha y hora local en starts_at, por ejemplo 2026-11-05T14:30');
   if ('minutes' in data) data.minutes = Math.max(5, int(data.minutes, 30));
-  if (!get('SELECT 1 FROM appointments WHERE id = ?', id)) throw notFound('Appointment');
+  if (!get('SELECT 1 FROM appointments WHERE id = ?', id)) throw notFound('Cita no encontrada');
   const f = ['starts_at', 'minutes', 'title', 'notes', 'status'].filter((k) => k in data);
   if (f.length) run(`UPDATE appointments SET ${f.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, ...f.map((k) => data[k]), id);
   return get('SELECT * FROM appointments WHERE id = ?', id);

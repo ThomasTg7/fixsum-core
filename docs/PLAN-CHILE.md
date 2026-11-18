@@ -276,10 +276,10 @@ assert.ok((await call('GET', '/api/dashboard')).body.ready_for_pickup >= 1);
 **Archivos:**
 - Modificar: `src/services.js`, `src/api.js`, `src/auth.js`, `src/mcp.js`, `src/app.js` (solo textos)
 
-- [ ] **Paso 1:** traduce los ~84 `AppError(...)`, `notFound(...)` y `friendlyError()`. `notFound` queda `(what) => new AppError(`${what} no encontrado`, 404)`; pásale nombres en español con género correcto, o usa mensajes completos ("Orden de trabajo no encontrada"). No traduzcas nombres de campos dentro de backticks si el usuario los escribe por API (`starts_at`, etc.): solo la frase.
-- [ ] **Paso 2:** en `src/mcp.js` traduce `title` y `description` de cada `tool(...)` y el texto de instrucciones del servidor (línea ~22). Agrega allí: "Moneda: CLP en pesos enteros. Los precios incluyen IVA (19%)." **No cambies** los nombres de las herramientas ni de los argumentos.
-- [ ] **Paso 3:** busca restos: `grep -nE "AppError\('[A-Z][a-z]+ [a-z]+" src/*.js`. Revisa cada coincidencia que siga en inglés.
-- [ ] **Paso 4:** `npm test` PASS (si algún test compara un texto de error, actualízalo). Commit `feat: mensajes del servidor y MCP en español`.
+- [x] **Paso 1:** traduce los ~84 `AppError(...)`, `notFound(...)` y `friendlyError()`. `notFound` queda `(what) => new AppError(`${what} no encontrado`, 404)`; pásale nombres en español con género correcto, o usa mensajes completos ("Orden de trabajo no encontrada"). No traduzcas nombres de campos dentro de backticks si el usuario los escribe por API (`starts_at`, etc.): solo la frase.
+- [x] **Paso 2:** en `src/mcp.js` traduce `title` y `description` de cada `tool(...)` y el texto de instrucciones del servidor (línea ~22). Agrega allí: "Moneda: CLP en pesos enteros. Los precios incluyen IVA (19%)." **No cambies** los nombres de las herramientas ni de los argumentos.
+- [x] **Paso 3:** busca restos: `grep -nE "AppError\('[A-Z][a-z]+ [a-z]+" src/*.js`. Revisa cada coincidencia que siga en inglés.
+- [x] **Paso 4:** `npm test` PASS (si algún test compara un texto de error, actualízalo). Commit `feat: mensajes del servidor y MCP en español`.
 
 ---
 

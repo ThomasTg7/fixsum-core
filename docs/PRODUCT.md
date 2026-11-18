@@ -59,6 +59,8 @@ New Chile installations default to CLP in whole pesos, the Santiago time zone, a
 
 Repair status defaults, checklists, repair types, customer notifications and demo data use Chilean Spanish. The status migration translates the former default labels on existing tickets and in status settings while preserving custom labels.
 
+REST errors and MCP instructions, tool titles and descriptions use Chilean Spanish. MCP tool names and input fields keep their existing names.
+
 ### Repair tickets
 - Check in a device: customer, device type, brand, model, IMEI/serial, passcode, problem, priority, due date.
 - Repair type (editable list) and up to 30 shop-defined extra fields (e.g. VIN, mileage, color).

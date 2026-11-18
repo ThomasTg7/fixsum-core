@@ -34,6 +34,9 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
   r = await call('POST', '/api/login', { email: 'o@x.com', password: 'password123' });
   assert.equal(r.status, 200);
   assert.equal((await call('POST', '/api/setup', { name: 'X', email: 'x@x.com', password: 'password123' })).status, 403);
+  assert.deepEqual(await call('GET', '/api/track/codigo-inexistente'), {
+    status: 404, body: { error: 'Orden de trabajo no encontrada' },
+  });
 
   const part = (await call('POST', '/api/items', { name: 'iPhone 13 Screen', cost: 50, price: 120, stock: 3, min_stock: 2 })).body;
   assert.equal(part.stock, 3);
@@ -210,13 +213,17 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     assert.equal((await call('GET', '/api/tickets', null, { cookie: '', authorization: `Bearer ${key}` })).status, 200);
     const client = new Client({ name: 'test', version: '1' });
     await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp/${key}`)));
-    const tools = (await client.listTools()).tools.map((x) => x.name);
+    const listed = (await client.listTools()).tools;
+    const tools = listed.map((x) => x.name);
+    assert.equal(listed.find((x) => x.name === 'get_ticket').title, 'Consultar orden de trabajo');
+    assert.match(client.getInstructions(), /Moneda: CLP en pesos enteros\. Los precios de venta incluyen IVA \(19%\)\./);
     for (const n of ['search', 'fetch', 'create_ticket', 'quote_repair', 'parts_reorder_list', 'book_appointment', 'record_deposit', 'log_repair_time']) assert.ok(tools.includes(n), n);
     const res = await client.callTool({ name: 'list_tickets', arguments: { open_only: false } });
     assert.ok(res.content[0].text.includes(tk.number));
     const made = await client.callTool({ name: 'create_ticket', arguments: { new_customer: { first_name: 'Bo', phone: '1' }, issue: 'battery', brand: 'Samsung' } });
     assert.ok(!made.isError, made.content[0].text);
     const err = await client.callTool({ name: 'update_ticket_status', arguments: { ticket_id: tk.id, status: 'Nope' } });
+    assert.match(err.content[0].text, /^Estado desconocido\./);
     assert.ok(err.isError);
     await client.close();
   });
