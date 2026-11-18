@@ -116,6 +116,10 @@ add('GET', '/expenses/:id', 'manager', (c) => F.getExpense(c.id));
 add('POST', '/expenses', 'manager', (c) => F.saveExpense(c.body, c.user));
 add('PUT', '/expenses/:id', 'manager', (c) => F.saveExpense(c.body, c.user, c.id));
 add('DELETE', '/expenses/:id', 'manager', (c) => F.deleteExpense(c.id, c.user));
+add('GET', '/honorarios', 'manager', (c) => F.listHonorarios(c.query));
+add('POST', '/honorarios', 'manager', (c) => F.saveHonorario(c.body, c.user));
+add('PUT', '/honorarios/:id', 'manager', (c) => F.saveHonorario(c.body, c.user, c.id));
+add('DELETE', '/honorarios/:id', 'manager', (c) => F.deleteHonorario(c.id, c.user));
 
 // ------------------------------------------------------------------ dispatcher
 const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data ?? { ok: true }), { status, headers: { 'Content-Type': 'application/json', ...headers } });

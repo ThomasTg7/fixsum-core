@@ -544,7 +544,7 @@ CREATE TABLE payroll (
 CREATE INDEX idx_payroll_period ON payroll(period);
 ```
 
-- [ ] **Paso 1: tests que fallan** (`test('chile: honorarios', ...)`):
+- [x] **Paso 1: tests que fallan** (`test('chile: honorarios', ...)`):
 ```js
 const h = (await call('POST', '/api/honorarios', { date: '2026-10-15', provider_name: 'Técnico externo', provider_rut: '11.111.111-1', gross: 100000 })).body;
 assert.deepEqual([h.retention_rate, h.retention, h.net_paid], [15.25, 15250, 84750]);
@@ -554,9 +554,9 @@ const again = (await call('GET', '/api/honorarios?from=2026-10-15&to=2026-10-15'
 assert.equal(again.retention, 15250);
 await call('PUT', '/api/settings', { honorarios_retention_rate: 15.25 });
 ```
-- [ ] **Paso 2:** `npm test`. FAIL.
-- [ ] **Paso 3:** implementa la migración, las funciones, las rutas y la pestaña "Honorarios" en `pageGastos` (lista del mes, modal de alta con vista previa de retención y líquido, totales y CSV).
-- [ ] **Paso 4:** `npm test` PASS. Commit `feat: boletas de honorarios con retención`.
+- [x] **Paso 2:** `npm test`. FAIL.
+- [x] **Paso 3:** implementa la migración, las funciones, las rutas y la pestaña "Honorarios" en `pageGastos` (lista del mes, modal de alta con vista previa de retención y líquido, totales y CSV).
+- [x] **Paso 4:** `npm test` PASS. Commit `feat: boletas de honorarios con retención`.
 
 ### Tarea 7.2: Sueldos simple y avanzado
 

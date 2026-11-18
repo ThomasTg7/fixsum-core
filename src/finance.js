@@ -12,9 +12,19 @@ function isCalendarDate(value) {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
-function listExpenses({ from = '', to = '', category = '', q = '', limit, offset = 0 } = {}) {
+function validateDateRange(from, to) {
   if ((from && !isCalendarDate(from)) || (to && !isCalendarDate(to))) throw new AppError('Ingresa fechas válidas');
   if (from && to && from > to) throw new AppError('La fecha de inicio debe ser anterior o igual a la fecha de término');
+}
+
+function financeRut(value, label) {
+  const rut = trim(value);
+  if (rut && !isValidRut(rut)) throw new AppError(`RUT ${label} inválido`);
+  return cleanRut(rut);
+}
+
+function listExpenses({ from = '', to = '', category = '', q = '', limit, offset = 0 } = {}) {
+  validateDateRange(from, to);
   const like = '%' + q.trim() + '%';
   const start = Math.max(0, Number.isSafeInteger(Number(offset)) ? Number(offset) : 0);
   return all(`SELECT * FROM expenses
@@ -72,8 +82,6 @@ function saveExpense(data, actor, id = null, { poId = null } = {}) {
     if (!EXPENSE_DOC_TYPES.includes(type)) throw new AppError('Tipo de documento de gasto inválido');
     const date = trim(data.date ?? existing?.date);
     if (!isCalendarDate(date)) throw new AppError('Ingresa una fecha válida (AAAA-MM-DD)');
-    const rut = trim(data.supplier_rut ?? existing?.supplier_rut);
-    if (rut && !isValidRut(rut)) throw new AppError('RUT del proveedor inválido');
     const folio = trim(data.folio ?? existing?.folio);
     const purchaseOrder = existing?.po_id ?? poId;
     if (purchaseOrder !== null) {
@@ -89,7 +97,7 @@ function saveExpense(data, actor, id = null, { poId = null } = {}) {
       category: trim(data.category ?? existing?.category) || 'Otros',
       description: trim(data.description ?? existing?.description),
       supplier_name: trim(data.supplier_name ?? existing?.supplier_name),
-      supplier_rut: cleanRut(rut),
+      supplier_rut: financeRut(data.supplier_rut ?? existing?.supplier_rut, 'del proveedor'),
       doc_type: type,
       folio,
       ...expenseAmounts(data, existing, type),
@@ -120,4 +128,56 @@ function deleteExpense(id, actor) {
   });
 }
 
-module.exports = { EXPENSE_DOC_TYPES, listExpenses, getExpense, saveExpense, deleteExpense };
+function listHonorarios({ from = '', to = '' } = {}) {
+  validateDateRange(from, to);
+  return all(`SELECT * FROM honorarios WHERE (? = '' OR date >= ?) AND (? = '' OR date <= ?)
+    ORDER BY date DESC, id DESC`, from, from, to, to);
+}
+
+function getHonorario(id) {
+  const row = Number.isSafeInteger(id) && get('SELECT * FROM honorarios WHERE id = ?', id);
+  if (!row) throw new AppError('Honorario no encontrado', 404);
+  return row;
+}
+
+function saveHonorario(data, actor, id = null) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new AppError('Ingresa los datos del honorario');
+  return tx(() => {
+    const existing = id === null ? null : getHonorario(id);
+    const date = trim(data.date ?? existing?.date);
+    if (!isCalendarDate(date)) throw new AppError('Ingresa una fecha válida (AAAA-MM-DD)');
+    const name = trim(data.provider_name ?? existing?.provider_name);
+    if (!name) throw new AppError('Ingresa el nombre del prestador');
+    const rut = financeRut(data.provider_rut ?? existing?.provider_rut, 'del prestador');
+    const gross = amount(data.gross ?? existing?.gross, 'monto bruto');
+    const rate = data.retention_rate ?? existing?.retention_rate ?? getSettings().honorarios_retention_rate;
+    if (!Number.isFinite(rate) || rate < 0) throw new AppError('La tasa de retención debe ser un número de cero o más');
+    const retention = amount(gross * rate / 100, 'monto de retención', 0);
+    const values = [date, name, rut, trim(data.folio ?? existing?.folio), trim(data.description ?? existing?.description),
+      gross, rate, retention, gross - retention];
+    if (existing) {
+      run(`UPDATE honorarios SET date = ?, provider_name = ?, provider_rut = ?, folio = ?, description = ?,
+        gross = ?, retention_rate = ?, retention = ?, net_paid = ? WHERE id = ?`, ...values, id);
+    } else {
+      const result = run(`INSERT INTO honorarios (date, provider_name, provider_rut, folio, description,
+        gross, retention_rate, retention, net_paid, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, ...values, actor?.id ?? null);
+      id = Number(result.lastInsertRowid);
+    }
+    audit(actor?.name, existing ? 'honorario.update' : 'honorario.create', { id });
+    return getHonorario(id);
+  });
+}
+
+function deleteHonorario(id, actor) {
+  return tx(() => {
+    getHonorario(id);
+    run('DELETE FROM honorarios WHERE id = ?', id);
+    audit(actor?.name, 'honorario.delete', { id });
+    return { ok: true };
+  });
+}
+
+module.exports = {
+  EXPENSE_DOC_TYPES, listExpenses, getExpense, saveExpense, deleteExpense,
+  listHonorarios, saveHonorario, deleteHonorario,
+};

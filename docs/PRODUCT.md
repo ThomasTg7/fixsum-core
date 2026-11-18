@@ -113,6 +113,7 @@ The staff interface, printable documents and public repair tracking page use Chi
 ### Expenses
 - Managers can record, edit and delete expenses in Gastos. The monthly view shows net, IVA, total and creditable IVA amounts, and exports the month's records as CSV.
 - Expense records include the document type, supplier, amounts in CLP and whether IVA credit and deductibility apply. Invoices show an IVA preview and allow a manual IVA amount. The REST API supports date, category and text filters.
+- In Gastos → Honorarios, managers can record fees with a live preview of withholding and net payment, review monthly totals and export CSV. Each record stores its withholding rate, so changes to the default apply to new records.
 
 ### Reports
 - Gross and net sales revenue, gross profit, IVA collected, cost of goods, outstanding balances, deposits held, and inventory value. Repair profitability and technician commissions use revenue excluding IVA.

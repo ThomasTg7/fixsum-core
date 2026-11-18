@@ -167,6 +167,21 @@ const MIGRATIONS = [
     created_at TEXT DEFAULT CURRENT_TIMESTAMP);
   CREATE INDEX idx_expenses_date ON expenses(date);
   `,
+  `
+  CREATE TABLE honorarios (
+    id INTEGER PRIMARY KEY, date TEXT NOT NULL, provider_name TEXT NOT NULL, provider_rut TEXT NOT NULL DEFAULT '',
+    folio TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '', gross REAL NOT NULL, retention_rate REAL NOT NULL,
+    retention REAL NOT NULL, net_paid REAL NOT NULL, user_id INTEGER REFERENCES users(id), created_by INTEGER,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+  CREATE INDEX idx_honorarios_date ON honorarios(date);
+  CREATE TABLE payroll (
+    id INTEGER PRIMARY KEY, period TEXT NOT NULL, employee_name TEXT NOT NULL, employee_rut TEXT NOT NULL DEFAULT '',
+    contract_type TEXT NOT NULL DEFAULT 'indefinido', mode TEXT NOT NULL DEFAULT 'simple', gross_salary REAL NOT NULL DEFAULT 0,
+    non_taxable REAL NOT NULL DEFAULT 0, employer_cost REAL NOT NULL, impuesto_unico REAL NOT NULL DEFAULT 0,
+    breakdown TEXT NOT NULL DEFAULT '{}', notes TEXT NOT NULL DEFAULT '', created_by INTEGER,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+  CREATE INDEX idx_payroll_period ON payroll(period);
+  `,
 ];
 
 function migrate() {

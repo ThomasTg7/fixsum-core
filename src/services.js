@@ -93,6 +93,7 @@ const DEFAULT_SETTINGS = {
   currency: 'CLP',
   timezone: 'America/Santiago',
   tax_rate: 19,
+  honorarios_retention_rate: 15.25,
   ticket_prefix: 'OT-',
   invoice_prefix: 'V-',
   po_prefix: 'OC-',
@@ -135,6 +136,10 @@ function getSettings() {
   return s;
 }
 function updateSettings(patch) {
+  if ('honorarios_retention_rate' in patch &&
+      (!Number.isFinite(patch.honorarios_retention_rate) || patch.honorarios_retention_rate < 0)) {
+    throw new AppError('La tasa de retención de honorarios debe ser un número de cero o más');
+  }
   if ('store_rut' in patch) patch.store_rut = optionalRut(patch.store_rut);
   for (const key of ['store_legal_name', 'store_giro']) {
     if (key in patch) patch[key] = String(patch[key] ?? '').trim();

@@ -554,3 +554,29 @@ test('chile: factura del proveedor al recepcionar una OC', async () => {
   assert.equal(completed.body.status, 'received');
   assert.deepEqual((await expenses()).map((e) => e.id), [expense.id]);
 });
+
+test('chile: honorarios', async () => {
+  assert.equal((await call('POST', '/api/login', { email: 'o@x.com', password: 'password123' })).status, 200);
+  const payload = { date: '2026-10-15', provider_name: 'Técnico externo', provider_rut: '11.111.111-1', gross: 100000 };
+  const created = await call('POST', '/api/honorarios', payload);
+  assert.equal(created.status, 200, JSON.stringify(created.body));
+  const h = created.body;
+  assert.deepEqual([h.retention_rate, h.retention, h.net_paid, h.provider_rut], [15.25, 15250, 84750, '11111111-1']);
+  assert.equal((await call('PUT', '/api/settings', { honorarios_retention_rate: -1 })).status, 400);
+  assert.equal((await call('PUT', '/api/settings', { honorarios_retention_rate: 16 })).status, 200);
+  try {
+    const list = (await call('GET', '/api/honorarios?from=2026-10-15&to=2026-10-15')).body;
+    assert.equal(list.find((x) => x.id === h.id).retention, 15250);
+    assert.equal((await call('GET', '/api/honorarios?to=2026-10-14')).body.some((x) => x.id === h.id), false);
+    const updated = await call('PUT', `/api/honorarios/${h.id}`, { description: 'Editado', gross: 200000, id: 9999 });
+    assert.deepEqual([updated.body.id, updated.body.retention_rate, updated.body.retention], [h.id, 15.25, 30500]);
+    const fresh = await call('POST', '/api/honorarios', payload);
+    assert.deepEqual([fresh.body.retention_rate, fresh.body.retention], [16, 16000]);
+    assert.equal((await call('POST', '/api/honorarios', { ...payload, provider_rut: '1-1' })).status, 400);
+    assert.equal((await call('POST', '/api/honorarios', { ...payload, gross: 0 })).status, 400);
+    assert.deepEqual((await call('DELETE', `/api/honorarios/${fresh.body.id}`)).body, { ok: true });
+    assert.equal((await call('DELETE', `/api/honorarios/${fresh.body.id}`)).status, 404);
+  } finally {
+    await call('PUT', '/api/settings', { honorarios_retention_rate: 15.25 });
+  }
+});
