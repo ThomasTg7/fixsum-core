@@ -418,3 +418,64 @@ test('chile: rut', async () => {
   assert.equal(store.status, 200);
   assert.deepEqual([store.body.store_rut, store.body.store_giro, store.body.store_legal_name], ['1000005-K', 'Reparación', 'Taller SpA']);
 });
+
+test('chile: boleta y factura', async () => {
+  assert.equal((await call('POST', '/api/login', { email: 'o@x.com', password: 'password123' })).status, 200);
+  const sin = (await call('POST', '/api/customers', { first_name: 'SinRut' })).body;
+  const simpleLines = [{ description: 'Pantalla', unit_price: 11900 }];
+  const invalid = await call('POST', '/api/invoices', { doc_type: 'factura', customer_id: sin.id, lines: simpleLines });
+  assert.deepEqual(invalid, { status: 400, body: { error: 'Para emitir factura el cliente necesita RUT y giro' } });
+  assert.equal((await call('POST', '/api/invoices', { doc_type: 'nota', lines: simpleLines })).status, 400);
+  const emp = (await call('POST', '/api/customers', {
+    first_name: 'Empresa', company: 'Empresa SpA', rut: '76.086.428-5', giro: 'Comercio', address: 'Calle 123',
+  })).body;
+  const created = await call('POST', '/api/invoices', {
+    doc_type: 'factura', customer_id: emp.id, discount: 1690, lines: [
+      ...simpleLines, { description: 'Exento', unit_price: 5000, taxable: 0 },
+    ],
+  });
+  assert.equal(created.status, 200);
+  const f = created.body;
+  assert.deepEqual([f.doc_type, f.net, f.exempt, f.tax, f.total], ['factura', 13500, 4500, 1710, 15210]);
+  assert.equal((await call('PUT', '/api/settings', { tax_rate: 10 })).status, 200);
+  const reprint = (await call('GET', `/api/invoices/${f.id}`)).body;
+  assert.deepEqual([reprint.tax_rate, reprint.tax], [19, 1710]);
+  assert.equal((await call('PUT', '/api/settings', { tax_rate: 19 })).status, 200);
+  assert.deepEqual([f.customer_company, f.customer_rut, f.customer_giro, f.customer_address], ['Empresa SpA', emp.rut, emp.giro, emp.address]);
+  const b = (await call('POST', '/api/invoices', { lines: [{ description: 'Y', unit_price: 5990 }] })).body;
+  assert.deepEqual([b.doc_type, b.folio], ['boleta', '']);
+  assert.equal((await call('POST', `/api/invoices/${f.id}/folio`, { folio: ' 1234 ', invoice_id: b.id })).body.folio, '1234');
+  assert.equal((await call('GET', `/api/invoices/${b.id}`)).body.folio, '');
+  const listed = (await call('GET', '/api/invoices')).body.find((i) => i.id === f.id);
+  assert.deepEqual([listed.doc_type, listed.folio], ['factura', '1234']);
+  const ownerCookie = cookie;
+  const technician = { name: 'Técnico folio', email: 'tecnico-folio@example.test', password: 'password123', role: 'tech' };
+  assert.equal((await call('POST', '/api/users', technician)).status, 200);
+  assert.equal((await call('POST', '/api/login', technician)).status, 200);
+  assert.equal((await call('POST', `/api/invoices/${f.id}/folio`, { folio: '9999' })).status, 403);
+  cookie = ownerCookie;
+  assert.equal((await call('POST', '/api/invoices/99999/folio', { folio: '1234' })).status, 404);
+
+  const ticket = (await call('POST', '/api/tickets', { customer_id: sin.id, issue: 'Pantalla rota', estimate: 11900 })).body;
+  const fromTicket = await call('POST', `/api/tickets/${ticket.id}/invoice`, { doc_type: 'factura', customer_id: emp.id });
+  assert.equal(fromTicket.status, 400);
+  assert.equal((await call('GET', `/api/tickets/${ticket.id}`)).body.invoice_id, null);
+  const businessTicket = (await call('POST', '/api/tickets', { customer_id: emp.id, issue: 'Pantalla rota', estimate: 11900 })).body;
+  const businessSale = await call('POST', `/api/tickets/${businessTicket.id}/invoice`, { doc_type: 'factura' });
+  assert.equal(businessSale.status, 200);
+  assert.deepEqual([businessSale.body.doc_type, businessSale.body.customer_id], ['factura', emp.id]);
+
+  const key = (await call('POST', '/api/api-keys', { name: 'prueba de facturas' })).body.key;
+  const client = new Client({ name: 'test', version: '1' });
+  try {
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp/${key}`)));
+    const customer = await client.callTool({ name: 'create_customer', arguments: { first_name: 'MCP', rut: '12.345.678-5', giro: 'Reparación' } });
+    assert.equal(customer.structuredContent?.rut, '12345678-5');
+    const invoice = await client.callTool({ name: 'create_invoice', arguments: {
+      customer_id: customer.structuredContent.id, doc_type: 'factura', folio: ' 0005 ', lines: simpleLines,
+    } });
+    assert.deepEqual([invoice.structuredContent?.doc_type, invoice.structuredContent?.folio], ['factura', '0005']);
+  } finally {
+    await client.close();
+  }
+});

@@ -62,12 +62,13 @@ function buildServer(actor) {
     });
 
   // ---- customers
-  tool('find_customers', 'Buscar clientes', 'Busca clientes por nombre, teléfono, correo o empresa.',
+  tool('find_customers', 'Buscar clientes', 'Busca clientes por nombre, teléfono, correo, empresa o RUT.',
     { query: z.string().default('') }, READ, ({ query }) => S.searchCustomers({ q: query, limit: 25 }));
   tool('get_customer', 'Consultar cliente', 'Muestra la ficha del cliente con sus órdenes de trabajo y ventas.',
     { customer_id: z.number().int() }, READ, ({ customer_id }) => S.getCustomer(customer_id));
   tool('create_customer', 'Crear cliente', 'Agrega un cliente.',
-    { first_name: z.string(), last_name: z.string().optional(), phone: z.string().optional(), email: z.string().optional(), company: z.string().optional(), notes: z.string().optional() },
+    { first_name: z.string(), last_name: z.string().optional(), phone: z.string().optional(), email: z.string().optional(),
+      company: z.string().optional(), address: z.string().optional(), rut: z.string().optional(), giro: z.string().optional(), notes: z.string().optional() },
     WRITE, (a) => S.saveCustomer(a));
 
   // ---- tickets
@@ -118,9 +119,10 @@ function buildServer(actor) {
     WRITE, (a) => S.createPO(a));
 
   // ---- invoices
-  tool('create_invoice', 'Crear venta', 'Crea una venta desde una OT (ticket_id), con líneas ingresadas a mano o ambas opciones. Confirma con el usuario antes de llamar.',
+  tool('create_invoice', 'Crear venta', 'Crea una boleta o factura interna desde una OT, con líneas ingresadas a mano o ambas opciones. Para factura, el cliente necesita RUT y giro. Confirma antes de crearla.',
     { ticket_id: z.number().int().optional(), customer_id: z.number().int().optional(), discount: z.number().default(0),
-      lines: z.array(z.object({ item_id: z.number().int().optional(), description: z.string().optional(), qty: z.number().default(1), unit_price: z.number().optional() })).default([]) },
+      doc_type: z.enum(['boleta', 'factura']).default('boleta'), folio: z.string().optional(),
+      lines: z.array(z.object({ item_id: z.number().int().optional(), description: z.string().optional(), qty: z.number().default(1), unit_price: z.number().optional(), taxable: z.boolean().optional() })).default([]) },
     WRITE, (a) => S.createInvoice(a, actor));
   tool('get_invoice', 'Consultar venta', 'Muestra las líneas de la venta, los pagos y el saldo pendiente. Acepta el identificador o el número.',
     { invoice: z.union([z.number(), z.string()]) }, READ, ({ invoice }) => S.getInvoice(invoice));

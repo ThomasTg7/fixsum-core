@@ -11,6 +11,7 @@ const clp = new Intl.NumberFormat('es-CL', {
   style: 'currency', currency: 'CLP', useGrouping: 'always', minimumFractionDigits: 0, maximumFractionDigits: 0,
 });
 const money = (n) => clp.format(Number(n) || 0);
+const DOC_TYPES = { boleta: 'Boleta', factura: 'Factura' };
 const formatRut = (rut) => (rut || '').replace(/\B(?=(\d{3})+-)/g, '.');
 const defaultSupplier = () => S.supplier_search_enabled ? S.supplier_search_name : '';
 const supplierLinkLabel = () => `Buscar en ${esc(S.supplier_search_name || 'proveedor')} ↗`;
@@ -391,7 +392,13 @@ async function pageTicket(el, id) {
   $('#nf').onsubmit = act(async (e) => { await POST(`/tickets/${t.id}/notes`, form(e.target)); reload(); });
   $('#copy').onclick = () => navigator.clipboard.writeText(trackUrl).then(() => toast('Enlace copiado'));
   $$('[data-rm]', el).forEach((b) => (b.onclick = act(async () => { await DEL(`/tickets/${t.id}/items/${b.dataset.rm}`); reload(); })));
-  if ($('#inv')) $('#inv').onclick = act(async () => { const inv = await POST(`/tickets/${t.id}/invoice`); toast('Venta ' + inv.number); location.hash = '#/invoices/' + inv.id; });
+  if ($('#inv')) $('#inv').onclick = () => {
+    const m = modal(`<h2>Crear venta</h2><form id="invoice-form">${field('Tipo de documento', sel('doc_type', Object.entries(DOC_TYPES), 'boleta'))}<button class="btn primary">Crear venta</button></form>`);
+    $('#invoice-form', m).onsubmit = act(async (e) => {
+      const inv = await POST(`/tickets/${t.id}/invoice`, form(e.target));
+      closeModal(); toast('Venta ' + inv.number); location.hash = '#/invoices/' + inv.id;
+    });
+  };
   $('#addpart').onclick = () => pickItem(async (item, qty) => { await POST(`/tickets/${t.id}/items`, { item_id: item.id, qty }); reload(); });
   $('#addlabor').onclick = () => {
     const m = modal(`<h2>Agregar mano de obra</h2><form id="lf">${field('Descripción', inp('description', 'Mano de obra', 'required autofocus'))}${field('Precio', inp('unit_price', '', 'type="number" step="1" required'))}<button class="btn primary">Agregar</button></form>`);
@@ -423,8 +430,11 @@ async function pageTicket(el, id) {
     <p><b>Consulte el estado de su reparación:</b> ${esc(trackUrl)}</p><p style="font-size:11px">${esc(S.terms)}</p>
     ${t.signature ? `<img src="${esc(t.signature)}" style="max-width:220px">` : '<p>Firma: ______________________</p>'}</div>`);
 }
-function docHead(title, number, date) {
-  return `<div class="head"><div><div style="font-size:18px;font-weight:700">${esc(S.store_name)}</div><div>${esc(S.store_address)}</div><div>${esc(S.store_phone)} ${esc(S.store_email)}</div></div>
+function docHead(title, number, date, fiscal = false) {
+  return `<div class="head"><div><div style="font-size:18px;font-weight:700">${esc(fiscal && S.store_legal_name || S.store_name)}</div>
+    ${fiscal && S.store_rut ? `<div>RUT: ${esc(formatRut(S.store_rut))}</div>` : ''}
+    ${fiscal && S.store_giro ? `<div>Giro: ${esc(S.store_giro)}</div>` : ''}
+    <div>${esc(S.store_address)}</div><div>${esc(S.store_phone)} ${esc(S.store_email)}</div></div>
     <div style="text-align:right"><div style="font-size:18px;font-weight:700">${esc(title)}</div><div>${esc(number)}</div><div>${dt(date)}</div></div></div>`;
 }
 function signaturePad(onSave) {
@@ -600,7 +610,7 @@ async function pagePOS(el) {
   const items = await GET('/items');
   el.innerHTML = pageTop('Punto de venta') + `<div class="pos"><div class="card">
       <input id="q" placeholder="Escanea un código de barras o busca un ítem…" autofocus><div class="tiles" id="tiles" style="margin-top:10px"></div></div>
-    <div class="card"><h2>Venta</h2><div id="cust"></div><div class="hr"></div><div id="cart"></div></div></div>`;
+    <div class="card"><h2>Venta</h2>${field('Tipo de documento', sel('doc_type', Object.entries(DOC_TYPES), 'boleta'))}<div id="cust"></div><div class="hr"></div><div id="cart"></div></div></div>`;
   const tiles = () => {
     const q = $('#q').value.toLowerCase();
     const list = items.filter((i) => !q || `${i.name} ${i.sku} ${i.barcode} ${i.category}`.toLowerCase().includes(q)).slice(0, 60);
@@ -642,7 +652,7 @@ async function pagePOS(el) {
       const total = totals().total;
       if (method === 'cash') { const given = prompt(`Total ${money(total)} — ¿efectivo recibido?`, String(total)); if (given === null) return; if (Number(given) < total) throw new Error('El efectivo recibido es menor que el total. Usa «Guardar impaga» y registra un pago parcial en la venta.'); const ch = Number(given) - total; if (ch > 0.004) alert(`Vuelto: ${money(ch)}`); }
       if (method === 'card') { const ref = prompt('Referencia / últimos 4 dígitos (opcional)'); if (ref === null) return; reference = ref; }
-      const inv = await POST('/invoices', { customer_id: customer?.id || null, lines, discount, payments: method ? [{ method, reference }] : [] });
+      const inv = await POST('/invoices', { customer_id: customer?.id || null, doc_type: $('[name=doc_type]', el).value, lines, discount, payments: method ? [{ method, reference }] : [] });
       toast('Venta ' + inv.number + ' guardada'); location.hash = '#/invoices/' + inv.id;
     })));
   };
@@ -657,24 +667,49 @@ async function pagePOS(el) {
 
 // ------------------------------------------------------------------ invoices
 async function pageInvoices(el) {
-  el.innerHTML = pageTop('Ventas', '<a class="btn primary" href="#/pos">Nueva venta</a>') + `<div class="card"><div class="row"><input class="grow" id="q" placeholder="Busca por número o cliente…">${sel('status', [['', 'Todas'], ...Object.entries(LABELS.inv)], '')}<input type="date" id="from"><input type="date" id="to"></div><div id="res" style="margin-top:10px"></div></div>`;
+  el.innerHTML = pageTop('Ventas', '<a class="btn primary" href="#/pos">Nueva venta</a>') + `<div class="card"><div class="row"><input class="grow" id="q" placeholder="Busca por número, folio o cliente…">${sel('status', [['', 'Todas'], ...Object.entries(LABELS.inv)], '')}<input type="date" id="from"><input type="date" id="to"></div><div id="res" style="margin-top:10px"></div></div>`;
   const load = async () => {
     const qs = new URLSearchParams({ q: $('#q').value, status: $('[name=status]', el).value, from: $('#from').value, to: $('#to').value });
     const rows = await GET('/invoices?' + qs);
-    $('#res').innerHTML = rows.length ? `<div class="table-wrap"><table><tr><th>Venta</th><th>Cliente</th><th>Fecha</th><th>Estado</th><th class="right">Total</th><th class="right">Saldo pendiente</th></tr>${rows.map((i) => `<tr class="click" data-href="#/invoices/${i.id}"><td class="mono">${esc(i.number)}</td><td>${esc(i.customer_name || 'Cliente ocasional')}</td><td>${dt(i.created_at)}</td><td>${statusPill(i.status, 'inv')}</td><td class="right">${money(i.total)}</td><td class="right">${i.status === 'void' ? '—' : money(i.total - i.paid)}</td></tr>`).join('')}</table></div>` : '<div class="empty">Sin ventas.</div>';
+    $('#res').innerHTML = rows.length ? `<div class="table-wrap"><table><tr><th>Venta</th><th>Tipo / Folio SII</th><th>Cliente</th><th>Fecha</th><th>Estado</th><th class="right">Total</th><th class="right">Saldo pendiente</th></tr>${rows.map((i) => `<tr class="click" data-href="#/invoices/${i.id}"><td class="mono">${esc(i.number)}</td><td>${esc(DOC_TYPES[i.doc_type])}${i.folio ? ` · ${esc(i.folio)}` : ''}</td><td>${esc(i.customer_name || 'Cliente ocasional')}</td><td>${dt(i.created_at)}</td><td>${statusPill(i.status, 'inv')}</td><td class="right">${money(i.total)}</td><td class="right">${i.status === 'void' ? '—' : money(i.total - i.paid)}</td></tr>`).join('')}</table></div>` : '<div class="empty">Sin ventas.</div>';
     bindRows(el);
   };
   let t; $$('input,select', el).forEach((x) => (x.oninput = () => { clearTimeout(t); t = setTimeout(load, 200); })); load();
 }
 async function pageInvoice(el, id) {
   const i = await GET('/invoices/' + id);
-  const doc = () => `<div class="doc">${docHead(i.status === 'paid' ? 'Comprobante de pago' : 'Comprobante de venta', i.number, i.created_at)}
-    <p><b>Cliente:</b> ${esc(i.customer_name || 'Cliente ocasional')}<br>${esc(i.customer_phone || '')} ${esc(i.customer_email || '')}${i.ticket_number ? `<br><b>Orden de trabajo:</b> ${esc(i.ticket_number)} · Garantía de ${esc(i.warranty_days)} días` : ''}</p>
-    <table><tr><th>Descripción</th><th style="text-align:right">Cantidad</th><th style="text-align:right">Precio unitario</th><th style="text-align:right">Monto</th></tr>${i.lines.map((l) => `<tr><td>${esc(l.description)}</td><td style="text-align:right">${l.qty}</td><td style="text-align:right">${money(l.unit_price)}</td><td style="text-align:right">${money(l.qty * l.unit_price)}</td></tr>`).join('')}</table>
-    <table class="totals" style="width:280px;margin-left:auto;margin-top:8px"><tr><td>Subtotal</td><td class="right">${money(i.subtotal)}</td></tr>${i.discount ? `<tr><td>Descuento</td><td class="right">−${money(i.discount)}</td></tr>` : ''}<tr><td>IVA incluido</td><td class="right">${money(i.tax)}</td></tr><tr class="grand"><td>Total</td><td class="right">${money(i.total)}</td></tr><tr><td>Pagado</td><td class="right">${money(i.paid)}</td></tr><tr><td><b>Saldo pendiente</b></td><td class="right"><b>${money(i.balance)}</b></td></tr>${i.overpaid ? `<tr><td colspan="2" class="small">Se agregaron ${money(i.overpaid)} del abono al saldo a favor del cliente.</td></tr>` : ''}</table>
-    ${i.payments.length ? `<p class="small">Pagos: ${i.payments.map((p) => `${esc(label('pay', p.method))} ${money(p.amount)} (${dt(p.created_at)})`).join('; ')}</p>` : ''}<p class="small">Comprobante interno sin validez tributaria.</p><p class="small">${esc(S.terms)}</p></div>`;
-  el.innerHTML = pageTop(`Venta <span class="mono">${esc(i.number)}</span> ${statusPill(i.status, 'inv')}`, `<button class="btn" id="printdoc">Imprimir</button>${i.balance > 0 && i.status !== 'void' ? '<button class="btn primary" id="pay">Registrar pago</button>' : ''}${isRole('manager') && i.status !== 'void' ? '<button class="btn danger" id="void">Anular</button>' : ''}`) + `<div class="card">${doc()}</div>`;
+  const factura = i.doc_type === 'factura';
+  const typeLabel = DOC_TYPES[i.doc_type];
+  const customerName = (factura && i.customer_company) || i.customer_name || 'Cliente ocasional';
+  const taxRows = factura
+    ? `<tr><td>Neto afecto</td><td class="right">${money(i.net - i.exempt)}</td></tr><tr><td>Exento</td><td class="right">${money(i.exempt)}</td></tr><tr><td>IVA ${esc(i.tax_rate)}%</td><td class="right">${money(i.tax)}</td></tr>`
+    : `<tr><td>Subtotal</td><td class="right">${money(i.subtotal)}</td></tr>${i.discount ? `<tr><td>Descuento</td><td class="right">−${money(i.discount)}</td></tr>` : ''}`;
+  const lineRows = i.lines.map((l) => {
+    const unitPrice = factura ? netPrice(l.unit_price, l.taxable, i.tax_rate) : l.unit_price;
+    return `<tr><td>${esc(l.description)}</td><td class="right">${l.qty}</td><td class="right">${money(unitPrice)}</td><td class="right">${money(l.qty * unitPrice)}</td></tr>`;
+  }).join('');
+  const doc = () => `<div class="doc">${docHead(`Comprobante de ${typeLabel.toLowerCase()}`, i.number, i.created_at, true)}
+    ${i.folio ? `<p><b>Folio SII:</b> ${esc(i.folio)}</p>` : ''}
+    <p><b>Cliente:</b> ${esc(customerName)}<br>
+      ${factura ? `<b>RUT:</b> ${esc(formatRut(i.customer_rut))}<br><b>Giro:</b> ${esc(i.customer_giro)}<br><b>Dirección:</b> ${esc(i.customer_address)}<br>` : ''}
+      ${esc(i.customer_phone || '')} ${esc(i.customer_email || '')}${i.ticket_number ? `<br><b>Orden de trabajo:</b> ${esc(i.ticket_number)} · Garantía de ${esc(i.warranty_days)} días` : ''}</p>
+    <table><tr><th>Descripción</th><th class="right">Cantidad</th><th class="right">${factura ? 'Precio unitario neto' : 'Precio unitario'}</th><th class="right">Monto</th></tr>${lineRows}</table>
+    ${factura && i.discount ? `<p class="small">Descuento aplicado en los totales: ${money(i.discount)} sobre el precio de venta.</p>` : ''}
+    <table class="totals" style="width:280px;margin-left:auto;margin-top:8px">${taxRows}
+      <tr class="grand"><td>Total</td><td class="right">${money(i.total)}</td></tr>
+      ${factura ? '' : `<tr><td colspan="2">IVA incluido en esta compra: ${money(i.tax)}</td></tr>`}
+      <tr><td>Pagado</td><td class="right">${money(i.paid)}</td></tr><tr><td><b>Saldo pendiente</b></td><td class="right"><b>${money(i.balance)}</b></td></tr>${i.overpaid ? `<tr><td colspan="2" class="small">Se agregaron ${money(i.overpaid)} del abono al saldo a favor del cliente.</td></tr>` : ''}</table>
+    ${i.payments.length ? `<p class="small">Pagos: ${i.payments.map((p) => `${esc(label('pay', p.method))} ${money(p.amount)} (${dt(p.created_at)})`).join('; ')}</p>` : ''}
+    <p class="small">Comprobante interno. El documento tributario electrónico se emite en el SII.</p><p class="small">${esc(S.terms)}</p></div>`;
+  el.innerHTML = pageTop(`Venta <span class="mono">${esc(i.number)}</span> ${statusPill(i.status, 'inv')}`, `<button class="btn" id="printdoc">Imprimir</button>${isRole('manager') ? '<button class="btn" id="folio">Registrar folio SII</button>' : ''}${i.balance > 0 && i.status !== 'void' ? '<button class="btn primary" id="pay">Registrar pago</button>' : ''}${isRole('manager') && i.status !== 'void' ? '<button class="btn danger" id="void">Anular</button>' : ''}`) + `<div class="card">${doc()}</div>`;
   $('#printdoc').onclick = () => printHTML(doc());
+  if ($('#folio')) $('#folio').onclick = () => {
+    const m = modal(`<h2>Registrar folio SII</h2><form id="folio-form">${field('Folio SII', inp('folio', i.folio, 'maxlength="20" autofocus'))}<button class="btn primary">Guardar</button></form>`);
+    $('#folio-form', m).onsubmit = act(async (e) => {
+      await POST(`/invoices/${i.id}/folio`, form(e.target));
+      closeModal(); toast('Folio guardado'); pageInvoice(el, id);
+    });
+  };
   if ($('#void')) $('#void').onclick = act(async () => { if (!confirm('¿Anular esta venta? Los ítems vendidos directamente volverán al stock.')) return; await POST(`/invoices/${i.id}/void`); pageInvoice(el, id); });
   if ($('#pay')) $('#pay').onclick = () => {
     const m = modal(`<h2>Registrar pago</h2><form id="pf">${field('Monto', inp('amount', i.balance, 'type="number" step="1" required autofocus'))}${field('Medio de pago', sel('method', Object.entries(LABELS.pay), 'cash'))}${field('Referencia', inp('reference'))}<button class="btn primary">Guardar pago</button></form>`);

@@ -90,8 +90,9 @@ The staff interface, printable documents and public repair tracking page use Chi
 - Edit quantity, price and discount. Taxable sales prices include IVA at the shop's configured rate. Discounts are shared proportionally between taxable and exempt items before calculating the included IVA.
 - Payment methods: cash (with change calculation), card, bank transfer, store credit, other.
 - **Card payments by design:** cards run on the shop's own terminal, so the shop keeps its processor and rates, and card numbers never enter OpenRepairPOS (no card data to protect, no processor lock-in). The payment is then recorded here. Public wording: present this as a benefit, not as a missing feature (owner decision 2026-11-04).
-- Partial payments and unpaid invoices. One-click invoice from a ticket.
-- Print or save as PDF through the browser.
+- Partial payments and unpaid invoices. Choose boleta or factura in the POS or when converting a repair ticket into a sale. Boleta is the default. A factura requires a customer with a valid RUT and a giro.
+- Print an internal comprobante or save it as a PDF through the browser. Boletas show gross prices and included IVA. Facturas show net unit prices and separate taxable net, exempt and IVA amounts. New sales retain the IVA rate used at the time of sale.
+- Managers and admins can enter an SII folio manually. The app does not connect to the SII or issue electronic tax documents.
 - Void an invoice: retail stock returns, store credit is refunded, deposits go back to the ticket. Cash/card refunds are flagged for the shop to handle.
 
 ### Customers

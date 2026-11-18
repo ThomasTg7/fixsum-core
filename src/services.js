@@ -608,8 +608,11 @@ function calcTotals(lines, discount, taxRate) {
   const total = subtotal - d;
   return { subtotal, discount: d, tax, total, net: total - tax, exempt: total - taxableGross };
 }
-function createInvoice({ customer_id = null, ticket_id = null, lines = [], discount = 0, notes = '', payments = [] }, actor) {
+const cleanFolio = (folio) => String(folio ?? '').trim().slice(0, 20);
+function createInvoice({ customer_id = null, ticket_id = null, lines = [], discount = 0, notes = '', payments = [], doc_type = 'boleta', folio = '' }, actor) {
+  if (doc_type !== 'boleta' && doc_type !== 'factura') throw new AppError('Tipo de documento debe ser boleta o factura');
   const s = getSettings();
+  const taxRate = Number(s.tax_rate) || 0;
   return tx(() => {
     if (!Array.isArray(lines)) throw new AppError('lines debe ser una lista');
     if (!Array.isArray(payments)) throw new AppError('payments debe ser una lista');
@@ -622,11 +625,17 @@ function createInvoice({ customer_id = null, ticket_id = null, lines = [], disco
       ticket_id = t.id;
       customer_id = t.customer_id; // a ticket is always invoiced to its own customer (deposits and credit follow it)
       finalLines = [...t.items.map((i) => ({ item_id: i.item_id, description: i.description, qty: i.qty, unit_price: i.unit_price, unit_cost: i.unit_cost, taxable: i.taxable, from_ticket: true })), ...clientLines];
-      if (!finalLines.length && t.estimate) finalLines = [{ description: `Repair ${t.number}: ${t.brand} ${t.model} – ${t.issue}`, qty: 1, unit_price: t.estimate, taxable: 1, from_ticket: true }];
+      if (!finalLines.length && t.estimate) finalLines = [{ description: `Reparación ${t.number}: ${t.brand} ${t.model} – ${t.issue}`, qty: 1, unit_price: t.estimate, taxable: 1, from_ticket: true }];
     } else if (customer_id != null && customer_id !== '') {
       if (!get('SELECT 1 FROM customers WHERE id = ?', int(customer_id, -1))) throw notFound('Cliente no encontrado');
       customer_id = int(customer_id);
     } else customer_id = null;
+    if (doc_type === 'factura') {
+      const customer = get('SELECT rut, giro FROM customers WHERE id = ?', customer_id);
+      if (!customer || !isValidRut(customer.rut) || !customer.giro.trim()) {
+        throw new AppError('Para emitir factura el cliente necesita RUT y giro');
+      }
+    }
     if (!finalLines.length) throw new AppError('Agrega al menos una línea a la venta');
     const norm = finalLines.map((l) => {
       const item = l.item_id ? get('SELECT * FROM items WHERE id = ?', l.item_id) : null;
@@ -637,10 +646,11 @@ function createInvoice({ customer_id = null, ticket_id = null, lines = [], disco
         taxable: l.taxable ?? item?.taxable ?? 1 ? 1 : 0, from_ticket: !!l.from_ticket,
       };
     });
-    const totals = calcTotals(norm, discount, Number(s.tax_rate) || 0);
+    const totals = calcTotals(norm, discount, taxRate);
     const number = nextNumber('invoices', s.invoice_prefix);
-    const r = run('INSERT INTO invoices (number, customer_id, ticket_id, subtotal, discount, tax, total, notes, created_by) VALUES (?,?,?,?,?,?,?,?,?)',
-      number, customer_id, ticket_id, totals.subtotal, totals.discount, totals.tax, totals.total, notes, actor?.id || null);
+    const r = run(`INSERT INTO invoices (number, customer_id, ticket_id, subtotal, discount, tax, total, notes, created_by, doc_type, folio, tax_rate)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+      number, customer_id, ticket_id, totals.subtotal, totals.discount, totals.tax, totals.total, notes, actor?.id || null, doc_type, cleanFolio(folio), taxRate);
     const id = Number(r.lastInsertRowid);
     for (const l of norm) {
       run('INSERT INTO invoice_lines (invoice_id, item_id, description, qty, unit_price, unit_cost, taxable, from_ticket) VALUES (?,?,?,?,?,?,?,?)',
@@ -674,31 +684,40 @@ function createInvoice({ customer_id = null, ticket_id = null, lines = [], disco
     }
     audit(actor?.name, 'invoice.create', number);
     const inv = getInvoice(id);
-    emit('invoice.created', inv);
+    const { customer_rut, customer_giro, customer_company, ...webhookInvoice } = inv;
+    emit('invoice.created', webhookInvoice);
     return inv;
   });
 }
 function getInvoice(idOrNumber) {
+  const id = Number(idOrNumber) || -1;
   const inv = get(`SELECT i.*, c.first_name || ' ' || c.last_name AS customer_name, c.phone AS customer_phone, c.email AS customer_email,
+                          c.company AS customer_company, c.rut AS customer_rut, c.giro AS customer_giro,
                           c.address AS customer_address, t.number AS ticket_number, t.warranty_days
                    FROM invoices i LEFT JOIN customers c ON c.id = i.customer_id LEFT JOIN tickets t ON t.id = i.ticket_id
-                   WHERE i.id = ? OR i.number = ?`, Number(idOrNumber) || -1, String(idOrNumber));
+                   WHERE i.id = ? OR i.number = ? ORDER BY (i.id = ?) DESC LIMIT 1`, id, String(idOrNumber), id);
   if (!inv) throw notFound('Venta no encontrada');
   inv.lines = all('SELECT * FROM invoice_lines WHERE invoice_id = ?', inv.id);
+  inv.net = inv.total - inv.tax;
+  inv.exempt = calcTotals(inv.lines, inv.discount, inv.tax_rate ?? 0).exempt;
   inv.payments = all('SELECT * FROM payments WHERE invoice_id = ? ORDER BY id', inv.id);
   inv.balance = Math.max(0, money(inv.total - inv.paid));
   inv.overpaid = Math.max(0, money(inv.paid - inv.total));
   return inv;
 }
+function setInvoiceFolio(id, folio) {
+  if (!run('UPDATE invoices SET folio = ? WHERE id = ?', cleanFolio(folio), id).changes) throw notFound('Venta no encontrada');
+  return getInvoice(id);
+}
 function listInvoices({ q = '', status = '', from = '', to = '', limit = 200 } = {}) {
   const like = `%${q}%`;
   from = isDate(dateOnly(from)) ? dateOnly(from) : ''; to = isDate(dateOnly(to)) ? dateOnly(to) : '';
-  return all(`SELECT i.id, i.number, i.status, i.total, i.paid, i.created_at, i.ticket_id,
+  return all(`SELECT i.id, i.number, i.status, i.total, i.paid, i.created_at, i.ticket_id, i.doc_type, i.folio,
                      c.first_name || ' ' || c.last_name AS customer_name
               FROM invoices i LEFT JOIN customers c ON c.id = i.customer_id
-              WHERE (? = '' OR i.number LIKE ? OR c.first_name || ' ' || c.last_name LIKE ?)
+              WHERE (? = '' OR i.number LIKE ? OR c.first_name || ' ' || c.last_name LIKE ? OR i.folio LIKE ?)
                 AND (? = '' OR i.status = ?) AND (? = '' OR ${localDay('i.created_at')} >= ?) AND (? = '' OR ${localDay('i.created_at')} <= ?)
-              ORDER BY i.id DESC LIMIT ?`, q, like, like, status, status, from, from, to, to, lim(limit, 200));
+              ORDER BY i.id DESC LIMIT ?`, q, like, like, like, status, status, from, from, to, to, lim(limit, 200));
 }
 function syncPaid(invoiceId) {
   const inv = get('SELECT total FROM invoices WHERE id = ?', invoiceId);
@@ -997,7 +1016,7 @@ module.exports = {
   listPrices, savePrice, deletePrice, quoteRepair,
   listTickets, getTicket, createTicket, updateTicket, setTicketStatus, addNote, addTicketItem, removeTicketItem, publicTicket,
   addDeposit, removeDeposit, ticketTimer, addManualTime, runningTimer, emit, WEBHOOK_EVENTS,
-  createInvoice, getInvoice, listInvoices, recordPayment, voidInvoice,
+  createInvoice, getInvoice, listInvoices, setInvoiceFolio, recordPayment, voidInvoice,
   listPOs, getPO, createPO, setPOStatus, receivePO, partsOrderList,
   listAppointments, bookAppointment, updateAppointment, clock, clockStatus,
   report, dashboard, localToday, defaultSupplier,

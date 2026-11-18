@@ -403,7 +403,7 @@ assert.equal((await call('PUT', '/api/settings', { store_rut: '11.111.111-2' }))
 - Consume: `isValidRut`, `formatRut` (5.1); `netPrice` (1.1).
 - Produce: `createInvoice({ ..., doc_type = 'boleta', folio = '' })`; `setInvoiceFolio(id, folio) -> invoice`; ruta `POST /invoices/:id/folio` (rol `manager`). `getInvoice()` agrega dos campos calculados (no se guardan): `exempt` (líneas no afectas menos su parte prorrateada del descuento, la misma regla de `calcTotals`) y `net = total - tax`. La Fase 8 reutiliza esta regla.
 
-- [ ] **Paso 1: tests que fallan** (`test('chile: boleta y factura', ...)`):
+- [x] **Paso 1: tests que fallan** (`test('chile: boleta y factura', ...)`):
 ```js
 const sin = (await call('POST', '/api/customers', { first_name: 'SinRut' })).body;
 let r = await call('POST', '/api/invoices', { doc_type: 'factura', customer_id: sin.id, lines: [{ description: 'X', unit_price: 11900 }] });
@@ -416,14 +416,16 @@ const b = (await call('POST', '/api/invoices', { lines: [{ description: 'Y', uni
 assert.equal(b.doc_type, 'boleta');
 assert.equal((await call('POST', `/api/invoices/${f.id}/folio`, { folio: '1234' })).body.folio, '1234');
 ```
-- [ ] **Paso 2:** `npm test`. Esperado: FAIL.
-- [ ] **Paso 3:** en `createInvoice`, `doc_type` debe estar en `['boleta', 'factura']`; si no, error 400 "Tipo de documento debe ser boleta o factura". Una factura exige un cliente con RUT válido y giro no vacío; si no, error 400 "Para emitir factura el cliente necesita RUT y giro". `folio`: string recortado, de 20 caracteres como máximo. Una venta desde OT acepta `doc_type` igual que una venta directa. El MCP `create_invoice` acepta `doc_type` y `folio`; `create_customer` acepta `rut` y `giro`.
-- [ ] **Paso 4:** impresión (`pageInvoice`): encabezado con razón social, RUT formateado, giro, dirección y teléfono del taller.
+- [x] **Paso 2:** `npm test`. Esperado: FAIL.
+- [x] **Paso 3:** en `createInvoice`, `doc_type` debe estar en `['boleta', 'factura']`; si no, error 400 "Tipo de documento debe ser boleta o factura". Una factura exige un cliente con RUT válido y giro no vacío; si no, error 400 "Para emitir factura el cliente necesita RUT y giro". `folio`: string recortado, de 20 caracteres como máximo. Una venta desde OT acepta `doc_type` igual que una venta directa. El MCP `create_invoice` acepta `doc_type` y `folio`; `create_customer` acepta `rut` y `giro`.
+- [x] **Paso 4:** impresión (`pageInvoice`): encabezado con razón social, RUT formateado, giro, dirección y teléfono del taller.
   - **Boleta:** líneas a precio bruto, Total y la línea "IVA incluido en esta compra: $X".
   - **Factura:** datos del cliente (razón social/nombre, RUT, giro, dirección) y líneas a precio unitario neto (`netPrice`). Totales: Neto afecto (`total - tax - exempt`, para que cuadre al peso), Exento (`exempt`), IVA 19% y Total.
   - Pie fijo en ambos: **"Comprobante interno. El documento tributario electrónico se emite en el SII."** Muestra "Folio SII: N" si existe, y un botón "Registrar folio SII" para encargados.
-- [ ] **Paso 5:** POS: selector Boleta/Factura. Si eliges factura sin un cliente con RUT, muestra el error del servidor tal cual.
-- [ ] **Paso 6:** `npm test` PASS. Commit `feat: boleta/factura con folio SII manual`.
+- [x] **Paso 5:** POS: selector Boleta/Factura. Si eliges factura sin un cliente con RUT, muestra el error del servidor tal cual.
+- [x] **Paso 6:** `npm test` PASS. Commit `feat: boleta/factura con folio SII manual`.
+
+Verificación de la fase 5: 20 pruebas aprobadas en Node y 20 contra Wrangler local. En Chrome se comprobó el RUT, la emisión interna en POS y desde OT, el folio manual y el contenido de ambos comprobantes. La tasa de IVA se registra al crear cada venta para conservar el desglose al reimprimir.
 
 ---
 

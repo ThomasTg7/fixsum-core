@@ -154,6 +154,9 @@ const MIGRATIONS = [
   ALTER TABLE invoices ADD COLUMN folio TEXT NOT NULL DEFAULT '';
   CREATE INDEX idx_customers_rut ON customers(rut);
   `,
+  `
+  ALTER TABLE invoices ADD COLUMN tax_rate REAL;
+  `,
 ];
 
 function migrate() {

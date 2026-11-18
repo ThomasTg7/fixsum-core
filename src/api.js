@@ -95,6 +95,7 @@ add('GET', '/invoices', 'tech', (c) => S.listInvoices(c.query));
 add('POST', '/invoices', 'tech', (c) => S.createInvoice(c.body, c.user));
 add('GET', '/invoices/:id', 'tech', (c) => S.getInvoice(c.params.id));
 add('POST', '/invoices/:id/payments', 'tech', (c) => S.recordPayment({ ...c.body, invoice_id: c.id }, c.user));
+add('POST', '/invoices/:id/folio', 'manager', (c) => S.setInvoiceFolio(c.id, c.body.folio));
 add('POST', '/invoices/:id/void', 'manager', (c) => S.voidInvoice(c.id, c.user));
 
 add('GET', '/purchase-orders', 'manager', () => S.listPOs());
