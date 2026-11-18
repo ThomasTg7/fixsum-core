@@ -73,7 +73,7 @@ const customInputs = (values = {}) => (S.ticket_custom_fields || []).map((k, i) 
 const readCustom = (root) => Object.fromEntries($$('[data-custom]', root).map((x) => [x.dataset.custom, x.value.trim()]).filter(([, v]) => v));
 const PAY_METHODS = [['cash', 'Cash'], ['card', 'Card'], ['transfer', 'Bank transfer'], ['other', 'Other']];
 function statusPill(s) {
-  const map = { 'Ready for pickup': 'ok', Completed: 'ok', Cancelled: '', 'Waiting for parts': 'warn', 'Waiting for approval': 'warn', New: 'brand', paid: 'ok', partial: 'warn', unpaid: 'bad', void: '', draft: '', ordered: 'warn', received: 'ok' };
+  const map = { 'Listo para retiro': 'ok', Entregado: 'ok', Cancelado: '', 'Esperando repuestos': 'warn', 'Esperando aprobación': 'warn', Nuevo: 'brand', paid: 'ok', partial: 'warn', unpaid: 'bad', void: '', draft: '', ordered: 'warn', received: 'ok' };
   return `<span class="pill ${map[s] ?? ''}">${esc(s)}</span>`;
 }
 function printHTML(html, cls = '') {

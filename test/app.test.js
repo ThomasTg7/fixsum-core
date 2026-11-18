@@ -41,6 +41,20 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
   const tk = (await call('POST', '/api/tickets', { customer_id: cust.id, brand: 'Apple', model: 'iPhone 13', issue: 'cracked' })).body;
   assert.match(tk.number, /^OT-\d+/); // Chile: prefijo predeterminado de órdenes de trabajo
 
+  await t.test('chile: estados en español', async () => {
+    const st = (await call('GET', '/api/settings')).body;
+    assert.ok(st.ticket_statuses.includes('Listo para retiro'));
+    const created = await call('POST', '/api/tickets', { customer_id: cust.id, issue: 'Pantalla rota' });
+    assert.equal(created.body.status, 'Nuevo');
+    const { id, tracking_code } = created.body;
+    assert.equal((await call('PUT', `/api/tickets/${id}`, { status: 'Listo para retiro' })).status, 200);
+    const pub = (await call('GET', `/api/track/${tracking_code}`, null, { cookie: '' })).body;
+    assert.equal(pub.status, 'Listo para retiro');
+    assert.ok(!pub.statuses.includes('Cancelado'));
+    assert.ok((await call('GET', '/api/dashboard')).body.ready_for_pickup >= 1);
+    assert.equal((await call('PUT', `/api/tickets/${id}`, { status: 'Entregado' })).status, 200);
+  });
+
   await t.test('attaching a part reserves stock and shows low stock', async () => {
     await call('POST', `/api/tickets/${tk.id}/items`, { item_id: part.id });
     await call('POST', `/api/tickets/${tk.id}/items`, { description: 'Labor', unit_price: 40 });
@@ -52,9 +66,9 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
   await t.test('status change + public tracking hides internal notes', async () => {
     await call('POST', `/api/tickets/${tk.id}/notes`, { type: 'internal', body: 'secret' });
     await call('POST', `/api/tickets/${tk.id}/notes`, { type: 'diagnostic', body: 'Screen replaced' });
-    await call('PUT', `/api/tickets/${tk.id}`, { status: 'Ready for pickup' });
+    await call('PUT', `/api/tickets/${tk.id}`, { status: 'Listo para retiro' });
     const pub = (await call('GET', `/api/track/${tk.tracking_code}`, null, { cookie: '' })).body;
-    assert.equal(pub.status, 'Ready for pickup');
+    assert.equal(pub.status, 'Listo para retiro');
     assert.deepEqual(pub.updates.map((u) => u.body), ['Screen replaced']);
     assert.ok(!JSON.stringify(pub).includes('secret'));
   });
@@ -104,7 +118,7 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     assert.equal((await call('GET', `/api/tickets/${tk2.id}`)).body.deposit_total, 20);
     const inv2 = (await call('POST', `/api/tickets/${tk2.id}/invoice`)).body;
     assert.equal(inv2.paid, 20);
-    await call('PUT', `/api/tickets/${tk2.id}`, { status: 'Completed' });
+    await call('PUT', `/api/tickets/${tk2.id}`, { status: 'Entregado' });
     const rep = (await call('GET', '/api/reports')).body;
     const bt = rep.by_repair_type.find((x) => x.repair_type === 'Battery replacement');
     assert.equal(bt.jobs, 1); assert.equal(bt.revenue, 126); assert.equal(bt.cost, 50); assert.equal(bt.profit, 76); // Chile: ingresos y utilidad descuentan $24 de IVA incluido
@@ -213,7 +227,7 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     const old = await mkCust('Old');
     for (let i = 0; i < 6; i++) {
       const x = (await call('POST', '/api/tickets', { customer_id: old.id, issue: 'old', due_date: '2020-01-0' + (i + 1) })).body;
-      await call('PUT', `/api/tickets/${x.id}`, { status: 'Completed' });
+      await call('PUT', `/api/tickets/${x.id}`, { status: 'Entregado' });
     }
     const fresh = (await call('POST', '/api/tickets', { customer_id: old.id, issue: 'new', due_date: '2099-01-01' })).body;
     const openList = (await call('GET', '/api/tickets?open=1&limit=3')).body;
@@ -294,4 +308,34 @@ test('chile: reportes en neto', async () => {
   const after = (await call('GET', '/api/reports')).body;
   assert.equal(after.sales.net_revenue - before.sales.net_revenue, 10000);
   assert.equal(after.sales.gross_profit - before.sales.gross_profit, 5000);
+});
+
+test('chile: migración de estados de OT existentes', () => {
+  const { execFileSync } = require('node:child_process');
+  execFileSync(process.execPath, ['--no-warnings', '-e', `
+    const assert = require('node:assert/strict');
+    const path = require('node:path');
+    const { nodeDriver } = require('./src/drivers/node');
+    const { setDriver, migrate, run, all } = require('./src/db');
+    setDriver(nodeDriver(path.join(process.env.DATA_DIR, 'estados.db')));
+    migrate();
+    // Simula una instalación con las cuatro migraciones anteriores aplicadas.
+    run('DELETE FROM _migrations WHERE id = 5');
+    run("INSERT INTO customers (id, first_name) VALUES (1, 'Ana')");
+    run("INSERT INTO tickets (number, customer_id, status, tracking_code, closed_at) VALUES (?, 1, ?, ?, ?)", 'OT-1', 'Ready for pickup', 'a', null);
+    run("INSERT INTO tickets (number, customer_id, status, tracking_code, closed_at) VALUES (?, 1, ?, ?, ?)", 'OT-2', 'Completed', 'b', '2026-11-01');
+    run("INSERT INTO tickets (number, customer_id, status, tracking_code) VALUES (?, 1, ?, ?)", 'OT-3', 'En revisión externa', 'c');
+    run('INSERT INTO settings VALUES (?, ?)', 'ticket_statuses', JSON.stringify(['New', 'En revisión externa', 'Ready for pickup', 'Listo para retiro', 'Completed']));
+    run('INSERT INTO settings VALUES (?, ?)', 'closed_statuses', JSON.stringify(['Completed']));
+    run('INSERT INTO settings VALUES (?, ?)', 'notify_statuses', JSON.stringify(['Ready for pickup']));
+    migrate();
+    const settings = require('./src/services').getSettings();
+    assert.deepEqual(settings.ticket_statuses, ['Nuevo', 'En revisión externa', 'Listo para retiro', 'Entregado']);
+    assert.deepEqual(settings.closed_statuses, ['Entregado']);
+    assert.deepEqual(settings.notify_statuses, ['Listo para retiro']);
+    const tickets = all('SELECT status, closed_at FROM tickets ORDER BY id');
+    assert.deepEqual(tickets.map(t => [t.status, t.closed_at]), [
+      ['Listo para retiro', null], ['Entregado', '2026-11-01'], ['En revisión externa', null],
+    ]);
+  `], { cwd: path.resolve(__dirname, '..') });
 });

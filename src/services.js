@@ -78,12 +78,14 @@ const localToday = () => new Date(Date.now() + tzOffsetMinutes(getSettings().tim
 const now = () => new Date().toISOString();
 
 // ---------------------------------------------------------------- settings
+const READY_STATUS = 'Listo para retiro';
+const CANCELLED_STATUS = 'Cancelado';
 const DEFAULT_SETTINGS = {
-  store_name: 'My Repair Shop',
+  store_name: 'Mi Servicio Técnico',
   store_phone: '',
   store_email: '',
   store_address: '',
-  store_hours: 'Mon–Sat 10:00–19:00',
+  store_hours: 'Lun–Sáb 10:00–19:00',
   currency: 'CLP',
   timezone: 'America/Santiago',
   tax_rate: 19,
@@ -93,19 +95,19 @@ const DEFAULT_SETTINGS = {
   default_warranty_days: 90,
   diagnostic_fee: 15000,
   ticket_statuses: [
-    'New', 'Diagnosing', 'Waiting for approval', 'Waiting for parts',
-    'In repair', 'Ready for pickup', 'Completed', 'Cancelled',
+    'Nuevo', 'En diagnóstico', 'Esperando aprobación', 'Esperando repuestos',
+    'En reparación', READY_STATUS, 'Entregado', CANCELLED_STATUS,
   ],
-  closed_statuses: ['Completed', 'Cancelled'],
-  notify_statuses: ['Waiting for approval', 'Waiting for parts', 'Ready for pickup'],
-  checklist: ['Powers on', 'Screen / touch', 'Cameras', 'Speakers / mic', 'Charging port', 'Buttons', 'Face ID / Touch ID', 'Wi‑Fi / cellular', 'Water damage indicator'],
-  terms: 'We are not responsible for data loss. Devices not collected within 60 days may be recycled. Repairs carry a warranty on parts and labor for the stated period; physical or liquid damage voids warranty.',
+  closed_statuses: ['Entregado', CANCELLED_STATUS],
+  notify_statuses: ['Esperando aprobación', 'Esperando repuestos', READY_STATUS],
+  checklist: ['Enciende', 'Pantalla / táctil', 'Cámaras', 'Parlantes / micrófono', 'Puerto de carga', 'Botones', 'Face ID / Touch ID', 'Wi‑Fi / señal', 'Indicador de humedad'],
+  terms: 'No nos hacemos responsables por la pérdida de información. Los equipos no retirados dentro de 60 días podrán ser reciclados. Las reparaciones tienen garantía en repuestos y mano de obra por el plazo indicado; los golpes o el daño por líquido anulan la garantía.',
   public_url: '',
   p4c_enabled: true,
   // The utm_* tag only names the source of the visit (OpenRepairPOS). It carries nothing about the shop.
   p4c_search_url: 'https://parts4cells.com/catalogsearch/result/?q={query}&utm_source=openrepairpos&utm_medium=referral&utm_campaign=app_parts_links',
   p4c_account_email: '',
-  repair_types: ['Screen replacement', 'Battery replacement', 'Charging port', 'Back glass', 'Camera', 'Water damage', 'Diagnostics', 'Data recovery', 'Software', 'Other'],
+  repair_types: ['Cambio de pantalla', 'Cambio de batería', 'Puerto de carga', 'Tapa trasera', 'Cámara', 'Daño por líquido', 'Diagnóstico', 'Recuperación de datos', 'Software', 'Otro'],
   ticket_custom_fields: [],      // extra fields on every ticket, e.g. ["VIN", "Mileage", "Color"]
   commission_basis: 'profit',    // 'profit' (revenue − parts cost) or 'revenue' (before tax)
   webhooks: [],                  // [{ url, events: ['*'] | ['ticket.created', ...] }]
@@ -564,7 +566,7 @@ function publicTicket(code) {
   const full = getTicket(t.id);
   const s = getSettings();
   return {
-    number: full.number, status: full.status, statuses: s.ticket_statuses.filter((x) => x !== 'Cancelled'),
+    number: full.number, status: full.status, statuses: s.ticket_statuses.filter((x) => x !== CANCELLED_STATUS),
     device: [full.brand, full.model].filter(Boolean).join(' ') || full.device_type, issue: full.issue,
     estimate: full.estimate, due_date: full.due_date, created_at: full.created_at, updated_at: full.updated_at,
     updates: full.notes.filter((n) => n.type === 'diagnostic').map((n) => ({ body: n.body, at: n.created_at })),
@@ -934,7 +936,7 @@ function dashboard() {
     today,
     open_tickets: open.length,
     overdue: open.filter((t) => t.overdue).length,
-    ready_for_pickup: open.filter((t) => t.status === 'Ready for pickup').length,
+    ready_for_pickup: open.filter((t) => t.status === READY_STATUS).length,
     today_revenue: money(get(`SELECT COALESCE(SUM(total),0) AS v FROM invoices WHERE status <> 'void' AND ${localDay('created_at')} = ?`, today).v),
     today_appointments: listAppointments({ from: today, to: today }),
     low_stock: searchItems({ low: true, limit: 50 }),
@@ -944,6 +946,7 @@ function dashboard() {
 }
 
 module.exports = {
+  READY_STATUS, CANCELLED_STATUS,
   friendlyError, importItems,
   AppError, getSettings, updateSettings, DEFAULT_SETTINGS, audit,
   searchCustomers, getCustomer, saveCustomer, addStoreCredit,

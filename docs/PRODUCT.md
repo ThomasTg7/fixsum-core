@@ -57,6 +57,8 @@ A Cloudflare install is a copy in the shop's GitHub account. It does **not** upd
 
 New Chile installations default to CLP in whole pesos, the Santiago time zone, and a 19% tax rate. The default diagnostic fee is $15.000, and the default prefixes are OT- for repair tickets, V- for sales, and OC- for purchase orders.
 
+Repair status defaults, checklists, repair types, customer notifications and demo data use Chilean Spanish. The status migration translates the former default labels on existing tickets and in status settings while preserving custom labels.
+
 ### Repair tickets
 - Check in a device: customer, device type, brand, model, IMEI/serial, passcode, problem, priority, due date.
 - Repair type (editable list) and up to 30 shop-defined extra fields (e.g. VIN, mileage, color).

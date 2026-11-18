@@ -14,6 +14,13 @@ const get = (sql, ...p) => need().get(sql, norm(p));
 const run = (sql, ...p) => need().run(sql, norm(p));
 const tx = (fn) => need().transaction(fn);
 
+// The historical English defaults are the only labels this migration translates.
+const CHILE_STATUS_TRANSLATIONS = `
+  VALUES ('New', 'Nuevo'), ('Diagnosing', 'En diagnóstico'),
+         ('Waiting for approval', 'Esperando aprobación'), ('Waiting for parts', 'Esperando repuestos'),
+         ('In repair', 'En reparación'), ('Ready for pickup', 'Listo para retiro'),
+         ('Completed', 'Entregado'), ('Cancelled', 'Cancelado')
+`;
 // Each migration runs once, in order. Add new ones at the end; never edit old ones.
 const MIGRATIONS = [
   `
@@ -117,6 +124,28 @@ const MIGRATIONS = [
   ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 0;
   UPDATE invoice_lines SET from_ticket = 1 WHERE invoice_id IN (SELECT id FROM invoices WHERE ticket_id IS NOT NULL) AND description LIKE '%(' || (SELECT number FROM tickets WHERE tickets.id = (SELECT ticket_id FROM invoices WHERE invoices.id = invoice_lines.invoice_id)) || ')';
   UPDATE payments SET deposit_id = (SELECT d.id FROM ticket_deposits d WHERE d.invoice_id = payments.invoice_id AND d.amount = payments.amount AND d.method = payments.method LIMIT 1) WHERE reference LIKE 'Deposit%';
+  `,
+  `
+  WITH translations(old_status, new_status) AS (${CHILE_STATUS_TRANSLATIONS})
+  UPDATE tickets
+  SET status = (SELECT new_status FROM translations WHERE old_status = tickets.status)
+  WHERE status IN (SELECT old_status FROM translations);
+
+  WITH translations(old_status, new_status) AS (${CHILE_STATUS_TRANSLATIONS})
+  UPDATE settings SET value = (
+    SELECT json_group_array(status) FROM (
+      SELECT COALESCE(new_status, j.value) AS status
+      FROM json_each(settings.value) j
+      LEFT JOIN translations ON old_status = j.value
+      GROUP BY status
+      ORDER BY MIN(j.key)
+    )
+  )
+  WHERE key IN ('ticket_statuses', 'closed_statuses', 'notify_statuses')
+    AND CASE WHEN json_valid(value) THEN
+      json_type(value) = 'array'
+      AND EXISTS (SELECT 1 FROM json_each(settings.value) j JOIN translations ON old_status = j.value)
+    ELSE 0 END;
   `,
 ];
 

@@ -42,14 +42,14 @@ async function sendEmail(to, subject, text) {
 }
 
 function message(ticket, s) {
-  const device = [ticket.brand, ticket.model].filter(Boolean).join(' ') || 'device';
+  const device = [ticket.brand, ticket.model].filter(Boolean).join(' ') || 'equipo';
   const link = s.public_url ? `${s.public_url.replace(/\/$/, '')}/track/${ticket.tracking_code}` : '';
   const lines = {
-    'Waiting for approval': `We've diagnosed your ${device} and need your approval to continue.`,
-    'Waiting for parts': `We're waiting on parts for your ${device}. We'll update you as soon as they arrive.`,
-    'Ready for pickup': `Good news — your ${device} is ready for pickup!`,
+    'Esperando aprobación': `Ya revisamos su ${device} y necesitamos su aprobación para continuar.`,
+    'Esperando repuestos': `Estamos esperando repuestos para su ${device}. Le avisaremos cuando lleguen.`,
+    'Listo para retiro': `¡Buenas noticias! Su ${device} está listo para retiro.`,
   };
-  const body = `${s.store_name}: ${lines[ticket.status] || `Your ${device} repair status is now "${ticket.status}".`} Ticket ${ticket.number}.${link ? ` Track: ${link}` : ''}${s.store_phone ? ` Questions? ${s.store_phone}` : ''}`;
+  const body = `${s.store_name}. ${lines[ticket.status] || `El estado de la reparación de su ${device} cambió a «${ticket.status}».`} Orden de trabajo ${ticket.number}.${link ? ` Revise el seguimiento en ${link}` : ''}${s.store_phone ? ` Si tiene dudas, llámenos al ${s.store_phone}.` : ''}`;
   return { subject: `${s.store_name} – ${ticket.number}: ${ticket.status}`, body };
 }
 

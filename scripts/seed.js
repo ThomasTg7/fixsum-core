@@ -10,13 +10,13 @@ const A = require('../src/auth');
 const { seedDemo } = require('../src/seed');
 
 if (get('SELECT COUNT(*) AS n FROM tickets').n > 0) {
-  console.log('Database already has data — skipping seed.');
+  console.log('La base de datos ya tiene órdenes de trabajo. Se omitió la carga de ejemplo.');
   process.exit(0);
 }
 const admin = A.needsSetup()
-  ? A.saveUser({ name: 'Shop Owner', email: 'admin@example.com', password: 'changeme123', role: 'admin' })
+  ? A.saveUser({ name: 'Paula Pérez', email: 'admin@example.com', password: 'changeme123', role: 'admin' })
   : get('SELECT * FROM users ORDER BY id LIMIT 1');
-const tech = A.saveUser({ name: 'Alex Tech', email: 'tech@example.com', password: 'changeme123', role: 'tech' });
-S.updateSettings({ store_name: 'Demo Phone Repair', store_phone: '(713) 555-0100', store_address: '123 Main St, Houston, TX' });
+const tech = A.saveUser({ name: 'Álex Fuentes', email: 'tech@example.com', password: 'changeme123', role: 'tech' });
+S.updateSettings({ store_name: 'Servicio Técnico de Ejemplo', store_phone: '+56 9 5550 0100', store_address: 'Av. Providencia 123, Santiago' });
 seedDemo(admin, tech);
-console.log('Demo data loaded. Sign in with admin@example.com / changeme123');
+console.log('Datos de ejemplo cargados. Inicia sesión con admin@example.com / changeme123.');

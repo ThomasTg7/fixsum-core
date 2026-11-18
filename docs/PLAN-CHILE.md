@@ -241,6 +241,7 @@ assert.equal(after.sales.gross_profit - before.sales.gross_profit, 5000);
 
 **Archivos:**
 - Modificar: `src/services.js` (`DEFAULT_SETTINGS`, `publicTicket` línea 566, `dashboard` línea 935), `src/notify.js` (plantillas, línea ~50), `public/app.js:76` (mapa de colores de `statusPill`), `src/seed.js`, `scripts/seed.js`
+- Migración: `src/db.js` actualiza los estados predeterminados en las OT existentes y en la configuración. Conserva los estados personalizados.
 - Test: `test/app.test.js`
 
 **Interfaces:**
@@ -255,7 +256,7 @@ Valores exactos en `DEFAULT_SETTINGS`:
 - `repair_types: ['Cambio de pantalla', 'Cambio de batería', 'Puerto de carga', 'Tapa trasera', 'Cámara', 'Daño por líquido', 'Diagnóstico', 'Recuperación de datos', 'Software', 'Otro']`
 - `terms: 'No nos hacemos responsables por la pérdida de información. Los equipos no retirados dentro de 60 días podrán ser reciclados. Las reparaciones tienen garantía en repuestos y mano de obra por el plazo indicado; los golpes o el daño por líquido anulan la garantía.'`
 
-- [ ] **Paso 1: test que falla** (`test('chile: estados en español', ...)`):
+- [x] **Paso 1: test que falla** (`test('chile: estados en español', ...)`):
 ```js
 const st = (await call('GET', '/api/settings')).body;
 assert.ok(st.ticket_statuses.includes('Listo para retiro'));
@@ -264,11 +265,11 @@ assert.equal(pub.status, 'Listo para retiro');
 assert.ok(!pub.statuses.includes('Cancelado'));
 assert.ok((await call('GET', '/api/dashboard')).body.ready_for_pickup >= 1);
 ```
-- [ ] **Paso 2:** corre `npm test`. Esperado: FAIL.
-- [ ] **Paso 3:** aplica los valores y las constantes. En `notify.js`, las plantillas de email/SMS usan "usted" y se indexan por los estados nuevos. Ejemplo exacto para retiro: `` `¡Buenas noticias! Su ${device} está listo para retiro.` ``. Actualiza el mapa de `statusPill` con las claves en español.
-- [ ] **Paso 4:** datos de ejemplo (`src/seed.js`): nombres chilenos, teléfonos `+56 9 XXXX XXXX`, precios en CLP terminados en 990 (p. ej. pantalla iPhone 13 `89990`, batería `39990`, costo neto pantalla `42000`), estados nuevos.
-- [ ] **Paso 5:** ajusta los tests antiguos que usan `'Ready for pickup'` (líneas ~55-57) a `'Listo para retiro'`. `npm test` PASS.
-- [ ] **Paso 6:** commit `feat: estados, checklist y plantillas en español`.
+- [x] **Paso 2:** corre `npm test`. Esperado: FAIL.
+- [x] **Paso 3:** aplica los valores y las constantes. En `notify.js`, las plantillas de email/SMS usan "usted" y se indexan por los estados nuevos. Ejemplo exacto para retiro: `` `¡Buenas noticias! Su ${device} está listo para retiro.` ``. Actualiza el mapa de `statusPill` con las claves en español.
+- [x] **Paso 4:** datos de ejemplo (`src/seed.js`): nombres chilenos, teléfonos `+56 9 XXXX XXXX`, precios en CLP terminados en 990 (p. ej. pantalla iPhone 13 `89990`, batería `39990`, costo neto pantalla `42000`), estados nuevos.
+- [x] **Paso 5:** ajusta los tests antiguos que usan `'Ready for pickup'` (líneas ~55-57) a `'Listo para retiro'`. `npm test` PASS.
+- [x] **Paso 6:** commit `feat: estados, checklist y plantillas en español`.
 
 ### Tarea 2.2: Mensajes de error y MCP
 
