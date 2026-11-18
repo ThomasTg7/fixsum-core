@@ -368,7 +368,7 @@ ALTER TABLE invoices ADD COLUMN folio TEXT NOT NULL DEFAULT '';
 CREATE INDEX idx_customers_rut ON customers(rut);
 ```
 
-- [ ] **Paso 1: tests que fallan** (`test('chile: rut', ...)`):
+- [x] **Paso 1: tests que fallan** (`test('chile: rut', ...)`):
 ```js
 const { cleanRut, isValidRut, formatRut } = require('../src/rut');
 assert.equal(cleanRut('11.111.111-1'), '11111111-1');
@@ -388,10 +388,10 @@ assert.equal(c.rut, '76086428-5');
 assert.ok((await call('GET', '/api/customers?q=76086428')).body.some((x) => x.id === c.id));
 assert.equal((await call('PUT', '/api/settings', { store_rut: '11.111.111-2' })).status, 400);
 ```
-- [ ] **Paso 2:** `npm test`. Esperado: FAIL.
-- [ ] **Paso 3:** implementa `src/rut.js`, la migración, la validación en `saveCustomer` (RUT opcional; si viene, debe ser válido y se guarda limpio; error "RUT inválido") y en `updateSettings` (`store_rut`). `searchCustomers` también busca por `rut`, comparando sin puntos.
-- [ ] **Paso 4:** frontend: campos RUT y Giro en el formulario de cliente. El RUT se muestra con `formatRut` (copia local de una línea en `app.js`). En Configuración → Tienda: Razón social, RUT y Giro.
-- [ ] **Paso 5:** `npm test` PASS. Commit `feat: RUT validado para clientes y taller`.
+- [x] **Paso 2:** `npm test`. Esperado: FAIL.
+- [x] **Paso 3:** implementa `src/rut.js`, la migración, la validación en `saveCustomer` (RUT opcional; si viene, debe ser válido y se guarda limpio; error "RUT inválido") y en `updateSettings` (`store_rut`). `searchCustomers` también busca por `rut`, comparando sin puntos.
+- [x] **Paso 4:** frontend: campos RUT y Giro en el formulario de cliente. El RUT se muestra con `formatRut` (copia local de una línea en `app.js`). En Configuración → Tienda: Razón social, RUT y Giro.
+- [x] **Paso 5:** `npm test` PASS. Commit `feat: RUT validado para clientes y taller`.
 
 ### Tarea 5.2: Tipo de documento, folio e impresión
 

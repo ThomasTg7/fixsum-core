@@ -11,6 +11,7 @@ const clp = new Intl.NumberFormat('es-CL', {
   style: 'currency', currency: 'CLP', useGrouping: 'always', minimumFractionDigits: 0, maximumFractionDigits: 0,
 });
 const money = (n) => clp.format(Number(n) || 0);
+const formatRut = (rut) => (rut || '').replace(/\B(?=(\d{3})+-)/g, '.');
 const defaultSupplier = () => S.supplier_search_enabled ? S.supplier_search_name : '';
 const supplierLinkLabel = () => `Buscar en ${esc(S.supplier_search_name || 'proveedor')} ↗`;
 const dt = (s) => (s ? new Date(s.includes('T') || s.endsWith('Z') ? s : s.replace(' ', 'T') + 'Z').toLocaleString('es-CL', { dateStyle: 'medium', timeStyle: 'short' }) : '');
@@ -266,7 +267,7 @@ function bindKanban(reload) {
 }
 
 function customerPicker(container, onPick) {
-  container.innerHTML = `<div class="row"><input class="grow" id="cq" placeholder="Busca por nombre o teléfono…" autocomplete="off"><button type="button" class="btn" id="cnew">+ Nuevo cliente</button></div><div id="cres"></div>`;
+  container.innerHTML = `<div class="row"><input class="grow" id="cq" placeholder="Busca por nombre, teléfono o RUT…" autocomplete="off"><button type="button" class="btn" id="cnew">+ Nuevo cliente</button></div><div id="cres"></div>`;
   let t;
   $('#cq', container).oninput = (e) => { clearTimeout(t); t = setTimeout(async () => {
     const q = e.target.value.trim(); if (!q) return ($('#cres', container).innerHTML = '');
@@ -281,7 +282,7 @@ function editCustomer(c, done, prefill = '') {
   const m = modal(`<h2>${c ? 'Editar cliente' : 'Nuevo cliente'}</h2><form id="cf"><div class="grid g2">
     ${field('Nombre', inp('first_name', c?.first_name || (!isPhone ? prefill.split(' ')[0] : ''), 'required autofocus'))}${field('Apellido', inp('last_name', c?.last_name || (!isPhone ? prefill.split(' ').slice(1).join(' ') : '')))}
     ${field('Teléfono', inp('phone', c?.phone || (isPhone ? prefill : ''), 'type="tel" placeholder="+56 9 1234 5678"'))}${field('Correo electrónico', inp('email', c?.email, 'type="email"'))}
-    ${field('Empresa', inp('company', c?.company))}${field('Dirección', inp('address', c?.address))}</div>
+    ${field('Empresa', inp('company', c?.company))}${field('Dirección', inp('address', c?.address))}${field('RUT', inp('rut', formatRut(c?.rut), 'placeholder="12.345.678-5"'))}${field('Giro', inp('giro', c?.giro))}</div>
     ${field('Notas', `<textarea name="notes">${esc(c?.notes)}</textarea>`)}
     <div class="row"><button class="btn primary">Guardar</button><button type="button" class="btn" data-action="close-modal">Cancelar</button></div></form>`);
   $('#cf', m).onsubmit = act(async (e) => { const r = c ? await PUT('/customers/' + c.id, form(e.target)) : await POST('/customers', form(e.target)); closeModal(); done(r); });
@@ -450,7 +451,7 @@ function pickItem(onPick, { services = true } = {}) {
 
 // ------------------------------------------------------------------ customers
 async function pageCustomers(el) {
-  el.innerHTML = pageTop('Clientes', `<button class="btn primary" id="new">+ Nuevo cliente</button>`) + `<div class="card"><input id="q" placeholder="Busca por nombre, teléfono, correo o empresa…" autofocus><div id="res" style="margin-top:10px"></div></div>`;
+  el.innerHTML = pageTop('Clientes', `<button class="btn primary" id="new">+ Nuevo cliente</button>`) + `<div class="card"><input id="q" placeholder="Busca por nombre, teléfono, correo, empresa o RUT…" autofocus><div id="res" style="margin-top:10px"></div></div>`;
   const load = async () => {
     const rows = await GET('/customers?q=' + encodeURIComponent($('#q').value));
     $('#res').innerHTML = rows.length ? `<div class="table-wrap"><table><tr><th>Nombre</th><th>Teléfono</th><th>Correo electrónico</th><th>Empresa</th><th class="right">OT</th></tr>${rows.map((c) => `<tr class="click" data-href="#/customers/${c.id}"><td>${esc(c.first_name)} ${esc(c.last_name)}</td><td>${esc(c.phone)}</td><td>${esc(c.email)}</td><td>${esc(c.company)}</td><td class="right">${c.ticket_count}</td></tr>`).join('')}</table></div>` : '<div class="empty">Aún no hay clientes.</div>';
@@ -466,7 +467,7 @@ async function pageCustomer(el, id) {
   <div class="split"><div class="grid">
     <div class="card"><h2>OT</h2>${c.tickets.length ? `<table>${c.tickets.map((t) => `<tr class="click" data-href="#/tickets/${t.id}"><td class="mono">${esc(t.number)}</td><td>${esc(t.brand)} ${esc(t.model)}<div class="small muted">${esc(t.issue)}</div></td><td>${statusPill(t.status)}</td><td>${d(t.created_at)}</td></tr>`).join('')}</table>` : '<div class="muted">Sin registros</div>'}</div>
     <div class="card"><h2>Ventas</h2>${c.invoices.length ? `<table>${c.invoices.map((i) => `<tr class="click" data-href="#/invoices/${i.id}"><td class="mono">${esc(i.number)}</td><td>${statusPill(i.status, 'inv')}</td><td class="right">${money(i.total)}</td><td>${d(i.created_at)}</td></tr>`).join('')}</table>` : '<div class="muted">Sin registros</div>'}</div>
-  </div><div class="card"><h2>Contacto</h2><div>${esc(c.phone)}</div><div>${esc(c.email)}</div><div>${esc(c.company)}</div><div>${esc(c.address)}</div>
+  </div><div class="card"><h2>Contacto</h2><div>${esc(c.phone)}</div><div>${esc(c.email)}</div><div>${esc(c.company)}</div><div>${esc(c.address)}</div>${c.rut ? `<div>RUT: ${esc(formatRut(c.rut))}</div>` : ''}${c.giro ? `<div>Giro: ${esc(c.giro)}</div>` : ''}
     <div class="hr"></div><h3>Saldo a favor</h3><div class="stat"><div class="n">${money(c.store_credit)}</div></div>
     ${c.notes ? `<div class="hr"></div><h3>Notas</h3><div>${esc(c.notes)}</div>` : ''}<div class="small muted" style="margin-top:10px">Cliente desde ${d(c.created_at)}</div></div></div>`;
   bindRows(el);
@@ -782,9 +783,9 @@ async function pageSettings(el, tab = 'store') {
   const t = $('#tab');
   const saveForm = (f, fields) => act(async (e) => { const v = form(e.target); const patch = {}; for (const k of fields) patch[k] = v[k]; S = await PUT('/settings', patch); refreshLogo(); toast('Guardado'); });
   if (tab === 'store') {
-    t.innerHTML = `<form class="card" id="sf"><div class="grid g2">${field('Nombre del taller', inp('store_name', S.store_name))}${field('Teléfono', inp('store_phone', S.store_phone, 'type="tel" placeholder="+56 9 1234 5678"'))}${field('Correo electrónico', inp('store_email', S.store_email))}${field('Dirección', inp('store_address', S.store_address))}${field('Horario', inp('store_hours', S.store_hours))}${field('IVA (%)', inp('tax_rate', S.tax_rate, 'type="number" step="0.001" min="0"'))}${field('Zona horaria (para el panel y los reportes)', inp('timezone', S.timezone, 'list="tzs" placeholder="America/Santiago"') + `<datalist id="tzs">${(Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : []).map((z) => `<option value="${z}">`).join('')}</datalist>`)}${field('URL pública (para enlaces de seguimiento)', inp('public_url', S.public_url, 'placeholder="https://servicio.mitaller.cl"'))}</div>
+    t.innerHTML = `<form class="card" id="sf"><div class="grid g2">${field('Nombre del taller', inp('store_name', S.store_name))}${field('Razón social', inp('store_legal_name', S.store_legal_name))}${field('RUT', inp('store_rut', formatRut(S.store_rut), 'placeholder="12.345.678-5"'))}${field('Giro', inp('store_giro', S.store_giro))}${field('Teléfono', inp('store_phone', S.store_phone, 'type="tel" placeholder="+56 9 1234 5678"'))}${field('Correo electrónico', inp('store_email', S.store_email))}${field('Dirección', inp('store_address', S.store_address))}${field('Horario', inp('store_hours', S.store_hours))}${field('IVA (%)', inp('tax_rate', S.tax_rate, 'type="number" step="0.001" min="0"'))}${field('Zona horaria (para el panel y los reportes)', inp('timezone', S.timezone, 'list="tzs" placeholder="America/Santiago"') + `<datalist id="tzs">${(Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : []).map((z) => `<option value="${z}">`).join('')}</datalist>`)}${field('URL pública (para enlaces de seguimiento)', inp('public_url', S.public_url, 'placeholder="https://servicio.mitaller.cl"'))}</div>
       ${field('Condiciones (se muestran al firmar y en los comprobantes)', `<textarea name="terms">${esc(S.terms)}</textarea>`)}<button class="btn primary">Guardar</button></form>`;
-    $('#sf').onsubmit = saveForm($('#sf'), ['store_name', 'store_phone', 'store_email', 'store_address', 'store_hours', 'currency', 'tax_rate', 'timezone', 'public_url', 'terms']);
+    $('#sf').onsubmit = saveForm($('#sf'), ['store_name', 'store_legal_name', 'store_rut', 'store_giro', 'store_phone', 'store_email', 'store_address', 'store_hours', 'currency', 'tax_rate', 'timezone', 'public_url', 'terms']);
   }
   if (tab === 'tickets') {
     t.innerHTML = `<form class="card" id="sf"><div class="grid g2">${field('Prefijo de OT', inp('ticket_prefix', S.ticket_prefix))}${field('Prefijo de venta', inp('invoice_prefix', S.invoice_prefix))}${field('Garantía predeterminada (días)', inp('default_warranty_days', S.default_warranty_days, 'type="number"'))}${field('Cargo por diagnóstico', inp('diagnostic_fee', S.diagnostic_fee, 'type="number" step="1"'))}</div>

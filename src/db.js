@@ -147,6 +147,13 @@ const MIGRATIONS = [
       AND EXISTS (SELECT 1 FROM json_each(settings.value) j JOIN translations ON old_status = j.value)
     ELSE 0 END;
   `,
+  `
+  ALTER TABLE customers ADD COLUMN rut TEXT NOT NULL DEFAULT '';
+  ALTER TABLE customers ADD COLUMN giro TEXT NOT NULL DEFAULT '';
+  ALTER TABLE invoices ADD COLUMN doc_type TEXT NOT NULL DEFAULT 'boleta';
+  ALTER TABLE invoices ADD COLUMN folio TEXT NOT NULL DEFAULT '';
+  CREATE INDEX idx_customers_rut ON customers(rut);
+  `,
 ];
 
 function migrate() {

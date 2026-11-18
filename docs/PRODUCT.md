@@ -59,6 +59,8 @@ New Chile installations default to CLP in whole pesos, the Santiago time zone, a
 
 Repair status defaults, checklists, repair types, customer notifications and demo data use Chilean Spanish. The status migration translates the former default labels on existing tickets and in status settings while preserving custom labels.
 
+In Configuración → Taller, admins can save the shop's legal name, RUT and business activity (giro). Customer and shop RUTs are optional and checked with the modulo 11 verification digit.
+
 REST errors and MCP instructions, tool titles and descriptions use Chilean Spanish. MCP tool names and input fields keep their existing names.
 
 The staff interface, printable documents and public repair tracking page use Chilean Spanish. Sales printouts are internal documents with no tax validity.
@@ -93,7 +95,7 @@ The staff interface, printable documents and public repair tracking page use Chi
 - Void an invoice: retail stock returns, store credit is refunded, deposits go back to the ticket. Cash/card refunds are flagged for the shop to handle.
 
 ### Customers
-- Search by name, phone, email or company. Each customer shows their tickets and invoices.
+- Search by name, phone, email, company or Chilean RUT. Customer profiles support optional RUT and business activity (giro). Each customer shows their tickets and invoices.
 - Store credit balance (managers can adjust it).
 
 ### Inventory and purchasing

@@ -4,6 +4,7 @@ const crypto = require('node:crypto');
 const { tx, all, get, run } = require('./db');
 const notify = require('./notify');
 const { formatClp, splitGross } = require('./chile');
+const { cleanRut, isValidRut } = require('./rut');
 
 // Database constraint errors become clear messages instead of "Server error".
 function friendlyError(e) {
@@ -82,6 +83,9 @@ const READY_STATUS = 'Listo para retiro';
 const CANCELLED_STATUS = 'Cancelado';
 const DEFAULT_SETTINGS = {
   store_name: 'Mi Servicio Técnico',
+  store_legal_name: '',
+  store_rut: '',
+  store_giro: '',
   store_phone: '',
   store_email: '',
   store_address: '',
@@ -128,6 +132,10 @@ function getSettings() {
   return s;
 }
 function updateSettings(patch) {
+  if ('store_rut' in patch) patch.store_rut = optionalRut(patch.store_rut);
+  for (const key of ['store_legal_name', 'store_giro']) {
+    if (key in patch) patch[key] = String(patch[key] ?? '').trim();
+  }
   if ('supplier_search_enabled' in patch && typeof patch.supplier_search_enabled !== 'boolean') {
     throw new AppError('La búsqueda de repuestos debe estar activada o desactivada');
   }
@@ -181,16 +189,25 @@ function audit(actor, action, detail = '') {
 }
 
 // ---------------------------------------------------------------- customers
+function optionalRut(value) {
+  const text = String(value ?? '').trim();
+  if (!text) return '';
+  if (!isValidRut(text)) throw new AppError('RUT inválido');
+  return cleanRut(text);
+}
 function searchCustomers({ q = '', limit = 50 } = {}) {
   const like = `%${q.trim()}%`;
   const digits = q.replace(/\D/g, '');
+  const compactRut = q.replace(/[.\s-]/g, '').toUpperCase();
+  const rut = /^\d+[\dK]?$/.test(compactRut) ? compactRut : '';
   return all(
     `SELECT c.*, (SELECT COUNT(*) FROM tickets t WHERE t.customer_id = c.id) AS ticket_count
      FROM customers c
      WHERE ? = '' OR (c.first_name || ' ' || c.last_name) LIKE ? OR c.email LIKE ? OR c.company LIKE ?
         OR (? <> '' AND replace(replace(replace(replace(c.phone,'-',''),' ',''),'(',''),')','') LIKE ?)
+        OR (? <> '' AND replace(c.rut, '-', '') LIKE ?)
      ORDER BY c.id DESC LIMIT ?`,
-    q.trim(), like, like, like, digits, `%${digits}%`, lim(limit, 50),
+    q.trim(), like, like, like, digits, `%${digits}%`, rut, `${rut}%`, lim(limit, 50),
   );
 }
 function getCustomer(id) {
@@ -201,7 +218,10 @@ function getCustomer(id) {
   return c;
 }
 function saveCustomer(data, id = null) {
-  const f = ['first_name', 'last_name', 'phone', 'email', 'company', 'address', 'notes'];
+  const f = ['first_name', 'last_name', 'phone', 'email', 'company', 'address', 'notes', 'rut', 'giro'];
+  data = { ...data };
+  if ('rut' in data) data.rut = optionalRut(data.rut);
+  if ('giro' in data) data.giro = String(data.giro ?? '').trim();
   if (!id && !data.first_name) throw new AppError('Ingresa first_name');
   if (id) {
     if (!get('SELECT 1 FROM customers WHERE id = ?', id)) throw notFound('Cliente no encontrado');

@@ -387,3 +387,34 @@ test('chile: migración de estados de OT existentes', () => {
     ]);
   `], { cwd: path.resolve(__dirname, '..') });
 });
+
+test('chile: rut', async () => {
+  const { cleanRut, isValidRut, formatRut } = require('../src/rut');
+  assert.equal(cleanRut('11.111.111-1'), '11111111-1');
+  assert.equal(cleanRut(' 1.000.005-k '), '1000005-K');
+  assert.equal(cleanRut('111111111'), '11111111-1');
+  for (const rut of ['11.111.111-1', '76.086.428-5', '12.345.678-5', '1.000.005-K']) {
+    assert.equal(isValidRut(rut), true, rut);
+  }
+  for (const rut of ['11.111.111-2', 'abc', '1111111111-1', '11111k11-1']) {
+    assert.equal(isValidRut(rut), false, rut);
+  }
+  assert.equal(formatRut('123456785'), '12.345.678-5');
+
+  assert.equal((await call('POST', '/api/login', { email: 'o@x.com', password: 'password123' })).status, 200);
+  const invalid = await call('POST', '/api/customers', { first_name: 'Malo', rut: '11.111.111-2' });
+  assert.deepEqual(invalid, { status: 400, body: { error: 'RUT inválido' } });
+  const saved = await call('POST', '/api/customers', { first_name: 'Empresa', rut: '76.086.428-5', giro: ' Comercio ' });
+  assert.equal(saved.status, 200);
+  const c = saved.body;
+  assert.deepEqual([c.rut, c.giro], ['76086428-5', 'Comercio']);
+  for (const q of ['76086428', '76.086.428-5', '760864285']) {
+    assert.ok((await call('GET', '/api/customers?q=' + encodeURIComponent(q))).body.some((x) => x.id === c.id));
+  }
+  assert.equal((await call('PUT', `/api/customers/${c.id}`, { phone: '555' })).body.rut, c.rut);
+  assert.equal((await call('PUT', `/api/customers/${c.id}`, { rut: '' })).body.rut, '');
+  assert.equal((await call('PUT', '/api/settings', { store_rut: '11.111.111-2' })).status, 400);
+  const store = await call('PUT', '/api/settings', { store_rut: ' 1.000.005-k ', store_giro: ' Reparación ', store_legal_name: ' Taller SpA ' });
+  assert.equal(store.status, 200);
+  assert.deepEqual([store.body.store_rut, store.body.store_giro, store.body.store_legal_name], ['1000005-K', 'Reparación', 'Taller SpA']);
+});
