@@ -11,6 +11,7 @@ const clp = new Intl.NumberFormat('es-CL', {
   style: 'currency', currency: 'CLP', useGrouping: 'always', minimumFractionDigits: 0, maximumFractionDigits: 0,
 });
 const money = (n) => clp.format(Number(n) || 0);
+const ivaFromNet = (net) => Math.round(Math.round(Number(net) || 0) * (Number(S.tax_rate) || 0) / 100);
 const DOC_TYPES = { boleta: 'Boleta', factura: 'Factura' };
 const formatRut = (rut) => (rut || '').replace(/\B(?=(\d{3})+-)/g, '.');
 const defaultSupplier = () => S.supplier_search_enabled ? S.supplier_search_name : '';
@@ -762,8 +763,31 @@ async function pagePO(el, id) {
     <tr><td colspan="5"><b>Total</b></td><td class="right"><b>${money(p.total)}</b></td></tr></table></div>`;
   if ($('#ord')) $('#ord').onclick = act(async () => { await POST(`/purchase-orders/${id}/status`, { status: 'ordered' }); pagePO(el, id); });
   if ($('#rcv')) $('#rcv').onclick = () => {
-    const m = modal(`<h2>Recepcionar ítems</h2><form id="rf"><table>${p.lines.map((l) => `<tr><td>${esc(l.name)}</td><td class="muted right">${l.received_qty}/${l.qty}</td><td style="width:90px"><input type="number" data-l="${l.id}" value="${l.qty - l.received_qty}" min="0"></td></tr>`).join('')}</table><div style="margin-top:10px"><button class="btn primary">Ingresar al stock</button></div></form>`);
-    $('#rf', m).onsubmit = act(async () => { await POST(`/purchase-orders/${id}/receive`, { lines: $$('[data-l]', m).map((x) => ({ line_id: Number(x.dataset.l), qty: Number(x.value) })).filter((x) => x.qty) }); closeModal(); toast('Stock actualizado'); pagePO(el, id); });
+    const m = modal(`<h2>Recepcionar ítems</h2><form id="rf">
+      <table>${p.lines.map((l) => `<tr><td>${esc(l.name)}</td><td class="muted right">${l.received_qty}/${l.qty}</td><td style="width:90px"><input type="number" data-l="${l.id}" value="${l.qty - l.received_qty}" min="0" step="any" aria-label="Cantidad a recepcionar"></td></tr>`).join('')}</table>
+      <div class="hr"></div><label class="check"><input type="checkbox" id="with-invoice"> Registrar factura del proveedor</label>
+      <fieldset id="supplier-invoice" hidden disabled>
+        <legend>Factura del proveedor</legend>
+        <div class="grid g2">
+          <div class="field"><label for="supplier-folio">Folio</label>${inp('folio', '', 'id="supplier-folio" required')}</div>
+          <div class="field"><label for="supplier-date">Fecha</label>${inp('date', today(), 'id="supplier-date" type="date" required')}</div>
+        </div>
+        <div class="field"><label for="supplier-net">Neto</label>${inp('net', '', 'id="supplier-net" type="number" min="1" step="1" required aria-describedby="supplier-iva"')}</div>
+        <p class="small muted" id="supplier-iva" aria-live="polite"></p>
+      </fieldset>
+      <div style="margin-top:10px"><button class="btn primary">Ingresar al stock</button></div></form>`);
+    const invoice = $('#supplier-invoice', m);
+    $('#with-invoice', m).onchange = (e) => { invoice.hidden = invoice.disabled = !e.target.checked; };
+    const showIva = () => { $('#supplier-iva', m).textContent = 'IVA calculado: ' + money(ivaFromNet($('#supplier-net', m).value)); };
+    $('#supplier-net', m).oninput = showIva;
+    showIva();
+    $('#rf', m).onsubmit = act(async () => {
+      const lines = $$('[data-l]', m).map((x) => ({ line_id: Number(x.dataset.l), qty: Number(x.value) }));
+      if (!lines.some((line) => line.qty > 0)) throw new Error('Ingresa una cantidad para recepcionar');
+      const supplier_invoice = invoice.disabled ? undefined : form(invoice);
+      await POST(`/purchase-orders/${id}/receive`, { lines, supplier_invoice });
+      closeModal(); toast(supplier_invoice ? 'Stock y factura registrados' : 'Stock actualizado'); pagePO(el, id);
+    });
   };
   $('#printdoc').onclick = () => printHTML(`<div class="doc">${docHead('Orden de compra', p.number, p.created_at)}<p><b>Proveedor:</b> ${esc(p.supplier)}</p><table><tr><th>Ítem</th><th>SKU del proveedor</th><th>Cantidad</th><th>Costo unitario</th></tr>${p.lines.map((l) => `<tr><td>${esc(l.name)}</td><td>${esc(l.supplier_sku)}</td><td>${l.qty}</td><td>${money(l.unit_cost)}</td></tr>`).join('')}</table><p><b>Total ${money(p.total)}</b></p></div>`);
 }

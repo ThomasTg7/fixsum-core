@@ -493,11 +493,11 @@ assert.ok((await call('GET', '/api/expenses?from=2026-10-01&to=2026-10-31')).bod
 **Interfaces:**
 - Produce: `receivePO({ po_id, lines, supplier_invoice }, actor)`, con `supplier_invoice = { folio, date, net, iva? }` opcional. Si viene, crea en la misma `tx()` un gasto `doc_type: 'factura'`, `is_inventory: 1`, `po_id`, `supplier_name: po.supplier` y `category: 'Repuestos e insumos (inventario)'`.
 
-- [ ] **Paso 1: test que falla:** crea una OC, recíbela con `supplier_invoice: { folio: '99', date: '2026-10-10', net: 100000 }` y verifica que `GET /api/expenses?from=2026-10-10&to=2026-10-10` incluya un gasto con `po_id` de esa OC, `is_inventory: 1` e `iva: 19000`.
-- [ ] **Paso 2:** `npm test`. FAIL.
-- [ ] **Paso 3:** implementa la recepción reutilizando `saveExpense`. Que no sea llamada en `tx()` anidada si el driver no lo soporta: revisa cómo `tx` maneja el anidamiento en `src/drivers/*.js` y, si no lo soporta, extrae una función interna `insertExpense()` sin `tx`.
-- [ ] **Paso 4:** en el modal de recepción, una sección opcional "Factura del proveedor" con folio, fecha y neto. Bajo el neto, el IVA calculado.
-- [ ] **Paso 5:** `npm test` PASS. Commit `feat: registrar factura de proveedor al recibir OC`.
+- [x] **Paso 1: test que falla:** crea una OC, recíbela con `supplier_invoice: { folio: '99', date: '2026-10-10', net: 100000 }` y verifica que `GET /api/expenses?from=2026-10-10&to=2026-10-10` incluya un gasto con `po_id` de esa OC, `is_inventory: 1` e `iva: 19000`.
+- [x] **Paso 2:** `npm test`. FAIL.
+- [x] **Paso 3:** implementa la recepción reutilizando `saveExpense`. Que no sea llamada en `tx()` anidada si el driver no lo soporta: revisa cómo `tx` maneja el anidamiento en `src/drivers/*.js` y, si no lo soporta, extrae una función interna `insertExpense()` sin `tx`.
+- [x] **Paso 4:** en el modal de recepción, una sección opcional "Factura del proveedor" con folio, fecha y neto. Bajo el neto, el IVA calculado.
+- [x] **Paso 5:** `npm test` PASS. Commit `feat: registrar factura de proveedor al recibir OC`.
 
 ### Tarea 6.3: Pantalla de gastos
 

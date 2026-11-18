@@ -63,7 +63,7 @@ function expenseAmounts(data, existing, type) {
   return { net, iva, total: amount(net + iva, 'total') };
 }
 
-function saveExpense(data, actor, id = null) {
+function saveExpense(data, actor, id = null, { poId = null } = {}) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new AppError('Ingresa los datos del gasto');
   return tx(() => {
     const existing = id === null ? null : getExpense(id);
@@ -73,6 +73,14 @@ function saveExpense(data, actor, id = null) {
     if (!isCalendarDate(date)) throw new AppError('Ingresa una fecha válida (AAAA-MM-DD)');
     const rut = trim(data.supplier_rut ?? existing?.supplier_rut);
     if (rut && !isValidRut(rut)) throw new AppError('RUT del proveedor inválido');
+    const folio = trim(data.folio ?? existing?.folio);
+    const purchaseOrder = existing?.po_id ?? poId;
+    if (purchaseOrder !== null) {
+      if (!folio) throw new AppError('Ingresa el folio de la factura del proveedor');
+      if (get('SELECT 1 FROM expenses WHERE po_id = ? AND folio = ? AND id <> ?', purchaseOrder, folio, id ?? 0)) {
+        throw new AppError('Ese folio ya está registrado en esta orden de compra');
+      }
+    }
 
     const sameType = existing?.doc_type === type;
     const values = {
@@ -82,7 +90,7 @@ function saveExpense(data, actor, id = null) {
       supplier_name: trim(data.supplier_name ?? existing?.supplier_name),
       supplier_rut: cleanRut(rut),
       doc_type: type,
-      folio: trim(data.folio ?? existing?.folio),
+      folio,
       ...expenseAmounts(data, existing, type),
       iva_credit: type === 'factura' ? flag(data.iva_credit, sameType ? existing.iva_credit : 1) : 0,
       deductible: flag(data.deductible, sameType ? existing.deductible : Number(type !== 'sin_documento')),
@@ -93,8 +101,8 @@ function saveExpense(data, actor, id = null) {
     if (existing) {
       run(`UPDATE expenses SET ${cols.map((col) => col + ' = ?').join(', ')} WHERE id = ?`, ...Object.values(values), id);
     } else {
-      const result = run(`INSERT INTO expenses (${cols.join(', ')}, user_id) VALUES (${cols.map(() => '?').join(', ')}, ?)`,
-        ...Object.values(values), actor?.id ?? null);
+      const result = run(`INSERT INTO expenses (${cols.join(', ')}, user_id, po_id, is_inventory) VALUES (${cols.map(() => '?').join(', ')}, ?, ?, ?)`,
+        ...Object.values(values), actor?.id ?? null, purchaseOrder, Number(purchaseOrder !== null));
       id = Number(result.lastInsertRowid);
     }
     audit(actor?.name, existing ? 'expense.update' : 'expense.create', { id });

@@ -104,7 +104,7 @@ The staff interface, printable documents and public repair tracking page use Chi
 - Low-stock alerts and full stock history with reasons, including returns to supplier (RMA).
 - Serial/IMEI numbers per item.
 - Stock count screen. CSV import.
-- Purchase orders: create, mark ordered, receive in full or in part. Receiving updates stock and cost.
+- Purchase orders: create, mark ordered, receive in full or in part. Receiving updates stock and cost. A supplier invoice can be recorded during receipt as a linked inventory expense with IVA credit.
 - **Reorder list and supplier search:** low-stock items with suggested quantities, a downloadable list and one-click purchase order creation. In Configuración → Proveedor, the shop can enable search and enter a supplier name and HTTPS URL with a `{query}` placeholder. Search is off by default. When enabled with a URL, the item details and reorder list show search links, and the reorder CSV includes `enlace_proveedor`. The app substitutes only the encoded supplier SKU or item name and sends no referrer. Suppliers already saved on items and purchase orders stay as entered.
 
 ### Appointments

@@ -516,3 +516,39 @@ test('chile: gastos', async () => {
   assert.equal((await call('POST', '/api/expenses', {})).status, 403);
   cookie = ownerCookie;
 });
+
+test('chile: factura del proveedor al recepcionar una OC', async () => {
+  assert.equal((await call('POST', '/api/login', { email: 'o@x.com', password: 'password123' })).status, 200);
+  const item = (await call('POST', '/api/items', { name: 'Repuesto de OC', stock: 1, cost: 2000 })).body;
+  const created = await call('POST', '/api/purchase-orders', {
+    supplier: 'Repuestos del Centro', lines: [{ item_id: item.id, qty: 4, unit_cost: 2500 }],
+  });
+  assert.equal(created.status, 200);
+  const po = created.body;
+  const supplier_invoice = { folio: '99', date: '2026-10-10', net: 100000, po_id: 99999, supplier_name: 'Ignorar' };
+  const path = `/api/purchase-orders/${po.id}/receive`;
+  const lines = [{ line_id: po.lines[0].id, qty: 2 }];
+  const expenses = async () => (await call('GET', '/api/expenses?from=2026-10-10&to=2026-10-10')).body.filter((e) => e.po_id === po.id);
+  const received = await call('POST', path, { po_id: 99999, lines, supplier_invoice });
+  assert.equal(received.status, 200);
+  assert.equal(received.body.status, 'partial');
+  const records = await expenses();
+  assert.equal(records.length, 1);
+  const [expense] = records;
+  assert.deepEqual([expense.doc_type, expense.folio, expense.is_inventory, expense.iva, expense.iva_credit], ['factura', '99', 1, 19000, 1]);
+  assert.deepEqual([expense.category, expense.supplier_name], ['Repuestos e insumos (inventario)', po.supplier]);
+
+  // A duplicate or an invalid invoice leaves the partial receipt unchanged.
+  for (const invoice of [supplier_invoice, { ...supplier_invoice, folio: '100', net: -1 }]) {
+    assert.equal((await call('POST', path, { lines, supplier_invoice: invoice })).status, 400);
+    const unchanged = (await call('GET', `/api/purchase-orders/${po.id}`)).body;
+    assert.deepEqual([unchanged.status, unchanged.lines[0].received_qty], ['partial', 2]);
+    assert.equal((await call('GET', `/api/items/${item.id}`)).body.stock, 3);
+    assert.deepEqual((await expenses()).map((e) => e.id), [expense.id]);
+  }
+  const edited = await call('PUT', `/api/expenses/${expense.id}`, { description: 'Nota', is_inventory: 0, po_id: null });
+  assert.deepEqual([edited.body.po_id, edited.body.is_inventory], [po.id, 1]);
+  const completed = await call('POST', path, {});
+  assert.equal(completed.body.status, 'received');
+  assert.deepEqual((await expenses()).map((e) => e.id), [expense.id]);
+});

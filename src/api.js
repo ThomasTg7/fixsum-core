@@ -103,7 +103,7 @@ add('GET', '/purchase-orders', 'manager', () => S.listPOs());
 add('POST', '/purchase-orders', 'manager', (c) => S.createPO(c.body));
 add('GET', '/purchase-orders/:id', 'manager', (c) => S.getPO(c.id));
 add('POST', '/purchase-orders/:id/status', 'manager', (c) => S.setPOStatus(c.id, c.body.status));
-add('POST', '/purchase-orders/:id/receive', 'manager', (c) => S.receivePO({ po_id: c.id, lines: c.body.lines }, c.user));
+add('POST', '/purchase-orders/:id/receive', 'manager', (c) => S.receivePO({ ...c.body, po_id: c.id }, c.user));
 add('GET', '/parts-order-list', 'tech', () => S.partsOrderList());
 
 add('GET', '/appointments', 'tech', (c) => S.listAppointments(c.query));

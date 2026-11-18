@@ -836,22 +836,35 @@ function setPOStatus(id, status) {
   run('UPDATE purchase_orders SET status = ? WHERE id = ?', status, id);
   return getPO(id);
 }
-function receivePO({ po_id, lines }, actor) {
+function receivePO({ po_id, lines, supplier_invoice }, actor) {
   // lines: [{line_id, qty}] — omitted means "receive everything outstanding" (GRN)
   return tx(() => {
     const po = getPO(po_id);
     if (po.status === 'cancelled') throw new AppError('La orden de compra está cancelada');
     if (po.status === 'received') throw new AppError('La orden de compra ya se recibió completa');
+    if (lines != null && !Array.isArray(lines)) throw new AppError('Ingresa una lista de ítems para recepcionar');
     const todo = lines?.length ? lines : po.lines.map((l) => ({ line_id: l.id, qty: l.qty - l.received_qty }));
+    let receivedAny = false;
     for (const { line_id, qty: rawQty } of todo) {
       const l = po.lines.find((x) => x.id === Number(line_id));
       if (!l) throw new AppError(`La línea ${line_id} no pertenece a esta orden de compra`);
       const qty = num(rawQty);
       if (qty === 0) continue;
       if (qty < 0) throw new AppError('La cantidad recibida debe ser cero o mayor');
+      receivedAny = true;
       run('UPDATE po_lines SET received_qty = received_qty + ? WHERE id = ?', qty, line_id);
       adjustStock({ item_id: l.item_id, qty, reason: 'PO received', ref: po.number }, actor);
       if (l.unit_cost) run('UPDATE items SET cost = ? WHERE id = ?', l.unit_cost, l.item_id);
+    }
+    if (supplier_invoice != null) {
+      if (!receivedAny) throw new AppError('Ingresa una cantidad para recepcionar junto con la factura');
+      if (typeof supplier_invoice !== 'object' || Array.isArray(supplier_invoice)) throw new AppError('Ingresa los datos de la factura del proveedor');
+      const { folio, date, net, iva } = supplier_invoice;
+      // Both drivers keep a nested tx inside the current receipt transaction.
+      require('./finance').saveExpense({
+        folio, date, net, iva, supplier_name: po.supplier, doc_type: 'factura',
+        category: 'Repuestos e insumos (inventario)',
+      }, actor, null, { poId: po.id });
     }
     const after = getPO(po_id);
     const full = after.lines.every((l) => l.received_qty >= l.qty);
