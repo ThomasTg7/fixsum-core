@@ -291,12 +291,12 @@ assert.ok((await call('GET', '/api/dashboard')).body.ready_for_pickup >= 1);
 
 **Archivos:** `public/app.js` (secciones: helpers/toast, setup/login, shell/`NAV`, `route`, dashboard, tickets, customers), `public/index.html`
 
-- [ ] **Paso 1:** `index.html`: `lang="es-CL"`, `Loading…` → `Cargando…`.
-- [ ] **Paso 2:** traduce `NAV` (Panel, Órdenes de trabajo, Clientes, Punto de venta, Ventas, Inventario, Lista de precios, Órdenes de compra, Agenda, Reportes, Configuración), las pantallas de setup y login, `route()` ("Sin acceso", "Esta página requiere el rol encargado/administrador…", "Página no encontrada") y `Request failed` → `Error en la solicitud`.
-- [ ] **Paso 3:** crea `const LABELS = { roles: { tech: 'Técnico', manager: 'Encargado', admin: 'Administrador' }, pay: { cash: 'Efectivo', card: 'Tarjeta', transfer: 'Transferencia', store_credit: 'Saldo a favor', other: 'Otro' }, inv: { unpaid: 'Impaga', partial: 'Pago parcial', paid: 'Pagada', void: 'Anulada' }, po: { draft: 'Borrador', ordered: 'Pedida', received: 'Recibida', cancelled: 'Cancelada' }, kind: { part: 'Repuesto', product: 'Producto', service: 'Servicio' }, appt: { booked: 'Agendada', done: 'Realizada', cancelled: 'Cancelada', no_show: 'No asistió' } }` cerca de los helpers. Úsalo en cada lugar donde hoy se muestra un código crudo (incluido `statusPill`, que muestra el texto: los estados de OT se muestran tal cual y los códigos de venta/OC pasan por `LABELS`).
-- [ ] **Paso 4:** traduce panel, lista/tablero/detalle/formulario de OT (incluida la etiqueta y el recibo imprimibles), clientes y saldo a favor. Placeholder de teléfono: `+56 9 1234 5678`.
-- [ ] **Paso 5:** verificación manual: `npm start`, abre `http://localhost:3000`, crea el dueño con "datos de ejemplo" y recorre esas pantallas. No debe quedar texto en inglés. Corre `npm test`.
-- [ ] **Paso 6:** commit `feat: interfaz en español (panel, OT, clientes)`.
+- [x] **Paso 1:** `index.html`: `lang="es-CL"`, `Loading…` → `Cargando…`.
+- [x] **Paso 2:** traduce `NAV` (Panel, Órdenes de trabajo, Clientes, Punto de venta, Ventas, Inventario, Lista de precios, Órdenes de compra, Agenda, Reportes, Configuración), las pantallas de setup y login, `route()` ("Sin acceso", "Esta página requiere el rol encargado/administrador…", "Página no encontrada") y `Request failed` → `Error en la solicitud`.
+- [x] **Paso 3:** crea `const LABELS = { roles: { tech: 'Técnico', manager: 'Encargado', admin: 'Administrador' }, pay: { cash: 'Efectivo', card: 'Tarjeta', transfer: 'Transferencia', store_credit: 'Saldo a favor', other: 'Otro' }, inv: { unpaid: 'Impaga', partial: 'Pago parcial', paid: 'Pagada', void: 'Anulada' }, po: { draft: 'Borrador', ordered: 'Pedida', received: 'Recibida', cancelled: 'Cancelada' }, kind: { part: 'Repuesto', product: 'Producto', service: 'Servicio' }, appt: { booked: 'Agendada', done: 'Realizada', cancelled: 'Cancelada', no_show: 'No asistió' } }` cerca de los helpers. Úsalo en cada lugar donde hoy se muestra un código crudo (incluido `statusPill`, que muestra el texto: los estados de OT se muestran tal cual y los códigos de venta/OC pasan por `LABELS`).
+- [x] **Paso 4:** traduce panel, lista/tablero/detalle/formulario de OT (incluida la etiqueta y el recibo imprimibles), clientes y saldo a favor. Placeholder de teléfono: `+56 9 1234 5678`.
+- [x] **Paso 5:** verificación manual: `npm start`, abre `http://localhost:3000`, crea el dueño con "datos de ejemplo" y recorre esas pantallas. No debe quedar texto en inglés. Corre `npm test`.
+- [x] **Paso 6:** commit `feat: interfaz en español (panel, OT, clientes)`.
 
 ### Tarea 3.2: Inventario, POS, ventas, OC, agenda, reportes, configuración y seguimiento
 
