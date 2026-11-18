@@ -36,7 +36,7 @@ Run the tests on **both** runtimes when you touch the database, transactions, th
 
 1. **Zero data collection.** Never add analytics, telemetry, error reporting, "phone home" calls or any request to a service the shop did not configure itself. The only outbound calls allowed are the shop's own email, SMS and webhook settings.
 2. **Device passcodes never leave the shop.** They must not appear on the public tracking page, in MCP output, in webhooks or in logs. MCP output is scrubbed in `src/mcp.js` (`noSecrets`); keep it that way for new tools.
-3. **The Parts4Cells reorder integration is always on.** `p4c_enabled` and `p4c_search_url` are fixed settings (`FIXED_SETTINGS` in `src/services.js`); do not add a way to turn them off or change them. The links carry one fixed UTM tag (`utm_source=openrepairpos`), identical for every shop; never add anything that identifies a shop, user or customer to them.
+3. **Proveedor de repuestos configurable.** No existe ningún proveedor fijo. El enlace de búsqueda lo define el taller (`supplier_search_*`) y está apagado por defecto. Nunca agregues a esos enlaces datos que identifiquen al taller, usuarios o clientes.
 4. **Money and stock changes go through `tx()`** so a failure rolls everything back. Use `money()` for currency rounding, `posQty()` for quantities from clients, and `lim()` for list limits.
 5. **Never trust client input for internal flags.** For example, `from_ticket` on invoice lines is set by the server only; route params (ticket, invoice, customer ids) always override the request body (`{ ...c.body, ticket_id: c.id }`).
 6. **Roles:** `tech` < `manager` < `admin`. API keys act as `manager`. Check the role on every new route.
@@ -44,6 +44,8 @@ Run the tests on **both** runtimes when you touch the database, transactions, th
 8. **No new runtime dependencies** without a strong reason. Everything must run on both Node.js and Cloudflare Workers (web-standard `Request`/`Response`, no Node-only APIs in shared code).
 9. **Frontend:** strict Content-Security-Policy, so no inline scripts or `onclick=` attributes. Escape all user text with `esc()` before inserting HTML.
 10. **Database changes:** append a new entry to `MIGRATIONS` in `src/db.js`; never edit or reorder an existing one (installs track them by position).
+11. **Chile:** precios de venta con IVA incluido, costos netos, CLP en pesos enteros (`money()` redondea a entero). No hay conexión con el SII; los documentos impresos son comprobantes internos.
+12. **Idioma:** todo texto visible en español de Chile según el glosario de `docs/PLAN-CHILE.md`. Los identificadores internos quedan en inglés.
 
 ## When you change behaviour
 
@@ -55,4 +57,4 @@ Run the tests on **both** runtimes when you touch the database, transactions, th
 
 - Plain JavaScript (CommonJS in `src/`, ES module only in `src/worker.mjs`), 2-space indent, no build step.
 - Small, readable functions; comments explain *why*, not *what*.
-- User-facing text: short, plain English, written for a repair shop owner.
+- Textos visibles: cortos y simples, en español de Chile, escritos para el dueño de un servicio técnico.
