@@ -881,7 +881,7 @@ function report({ from, to } = {}) {
                     WHERE i.status <> 'void' AND ${day('i.created_at')} BETWEEN ? AND ?`, f, t).cogs;
   return {
     from: f, to: t, currency: s.currency, timezone: s.timezone,
-    sales: { ...sales, revenue: money(sales.revenue), tax: money(sales.tax), outstanding: money(sales.outstanding), cogs: money(cogs), gross_profit: money(sales.revenue - sales.tax - cogs) },
+    sales: { ...sales, revenue: money(sales.revenue), net_revenue: money(sales.revenue - sales.tax), tax: money(sales.tax), outstanding: money(sales.outstanding), cogs: money(cogs), gross_profit: money(sales.revenue - sales.tax - cogs) },
     daily: all(`SELECT ${day('created_at')} AS day, ROUND(SUM(total),2) AS revenue, COUNT(*) AS invoices FROM invoices WHERE ${inv} GROUP BY day ORDER BY day`, f, t),
     payments_by_method: all(`SELECT method, ROUND(SUM(amount),2) AS amount FROM (
         SELECT p.method, p.amount, p.created_at FROM payments p JOIN invoices i ON i.id = p.invoice_id WHERE i.status <> 'void'
@@ -904,7 +904,7 @@ function report({ from, to } = {}) {
 }
 
 // Revenue/cost per invoiced repair. Revenue is before tax, after discount.
-const repairRows = () => `SELECT t.id AS ticket_id, t.repair_type, t.assigned_to, i.subtotal - i.discount AS revenue,
+const repairRows = () => `SELECT t.id AS ticket_id, t.repair_type, t.assigned_to, i.subtotal - i.discount - i.tax AS revenue,
        (SELECT COALESCE(SUM(qty * unit_cost),0) FROM invoice_lines WHERE invoice_id = i.id) AS cost
   FROM invoices i JOIN tickets t ON t.id = i.ticket_id
   WHERE i.status <> 'void' AND ${localDay('i.created_at')} BETWEEN ? AND ?`;

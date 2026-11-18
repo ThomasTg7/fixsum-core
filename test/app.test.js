@@ -107,10 +107,10 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     await call('PUT', `/api/tickets/${tk2.id}`, { status: 'Completed' });
     const rep = (await call('GET', '/api/reports')).body;
     const bt = rep.by_repair_type.find((x) => x.repair_type === 'Battery replacement');
-    assert.equal(bt.jobs, 1); assert.equal(bt.revenue, 150); assert.equal(bt.cost, 50); assert.equal(bt.profit, 100);
+    assert.equal(bt.jobs, 1); assert.equal(bt.revenue, 126); assert.equal(bt.cost, 50); assert.equal(bt.profit, 76); // Chile: ingresos y utilidad descuentan $24 de IVA incluido
     const tech = rep.by_technician.find((x) => x.id === me.id);
     assert.ok(tech.hours >= 1.5);
-    assert.equal(tech.commission, 10); // 10% of 100 profit
+    assert.equal(tech.commission, 8); // Chile: 10% de $76 de utilidad, redondeado a pesos enteros
   });
 
   await t.test('webhooks validate URLs', async () => {
@@ -284,4 +284,14 @@ test('chile: iva incluido', async () => {
   inv = (await call('POST', '/api/invoices', { discount: 1690, lines: [
     { description: 'Afecto', unit_price: 11900, taxable: 1 }, { description: 'Exento', unit_price: 5000, taxable: 0 }] })).body;
   assert.equal(inv.subtotal, 16900); assert.equal(inv.total, 15210); assert.equal(inv.tax, 1710);
+});
+
+test('chile: reportes en neto', async () => {
+  assert.equal((await call('POST', '/api/login', { email: 'o@x.com', password: 'password123' })).status, 200);
+  const before = (await call('GET', '/api/reports')).body;
+  const item = (await call('POST', '/api/items', { name: 'Repuesto test', cost: 5000, price: 11900, stock: 5 })).body;
+  assert.equal((await call('POST', '/api/invoices', { lines: [{ item_id: item.id }] })).status, 200);
+  const after = (await call('GET', '/api/reports')).body;
+  assert.equal(after.sales.net_revenue - before.sales.net_revenue, 10000);
+  assert.equal(after.sales.gross_profit - before.sales.gross_profit, 5000);
 });

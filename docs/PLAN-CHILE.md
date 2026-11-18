@@ -222,16 +222,16 @@ assert.equal(inv.subtotal, 16900); assert.equal(inv.total, 15210); assert.equal(
 - Modificar: `src/services.js:882` (`report` → `sales`), `src/services.js:905` (`repairRows`), `public/app.js:525` (margen del ítem), página de reportes en `public/app.js` (`pageReports`)
 - Test: `test/app.test.js`
 
-- [ ] **Paso 1: test que falla** (`test('chile: reportes en neto', ...)`): lee `GET /api/reports`, crea el ítem `{ name: 'Repuesto test', cost: 5000, price: 11900, stock: 5 }`, véndelo con `lines: [{ item_id }]` y vuelve a leer. Asserts sobre la diferencia (antes/después):
+- [x] **Paso 1: test que falla** (`test('chile: reportes en neto', ...)`): lee `GET /api/reports`, crea el ítem `{ name: 'Repuesto test', cost: 5000, price: 11900, stock: 5 }`, véndelo con `lines: [{ item_id }]` y vuelve a leer. Asserts sobre la diferencia (antes/después):
 ```js
 assert.equal(after.sales.net_revenue - before.sales.net_revenue, 10000);
 assert.equal(after.sales.gross_profit - before.sales.gross_profit, 5000);
 ```
-- [ ] **Paso 2:** corre `npm test`. Esperado: FAIL (`net_revenue` no existe).
-- [ ] **Paso 3:** en `report()` agrega `net_revenue: money(sales.revenue - sales.tax)`. `gross_profit` ya resta el IVA; déjalo así. En `repairRows` cambia `i.subtotal - i.discount AS revenue` por `i.subtotal - i.discount - i.tax AS revenue`, para que la rentabilidad por tipo de reparación y las comisiones "sobre ingresos" sean netas.
-- [ ] **Paso 4:** en la ficha del ítem, el margen pasa a `(netPrice(price, taxable) - cost) / netPrice(price, taxable)`, usando una copia local de `netPrice`. Muestra "Precio (con IVA)" y "Costo (neto)". En el formulario del ítem usa esas etiquetas y `step="1"`.
-- [ ] **Paso 5:** en todo `public/app.js` y `public/track.js`, `money` y las fechas usan `'es-CL'` en vez de `undefined`. Cambia `step="0.01"` por `step="1"` en los inputs de dinero. Quita el campo "Currency (ISO code)" de Configuración.
-- [ ] **Paso 6:** `npm test` PASS. Commit `feat: reportes y márgenes en neto, formato es-CL`.
+- [x] **Paso 2:** corre `npm test`. Esperado: FAIL (`net_revenue` no existe).
+- [x] **Paso 3:** en `report()` agrega `net_revenue: money(sales.revenue - sales.tax)`. `gross_profit` ya resta el IVA; déjalo así. En `repairRows` cambia `i.subtotal - i.discount AS revenue` por `i.subtotal - i.discount - i.tax AS revenue`, para que la rentabilidad por tipo de reparación y las comisiones "sobre ingresos" sean netas.
+- [x] **Paso 4:** en la ficha del ítem, el margen pasa a `(netPrice(price, taxable) - cost) / netPrice(price, taxable)`, usando una copia local de `netPrice`. Muestra "Precio (con IVA)" y "Costo (neto)". En el formulario del ítem usa esas etiquetas y `step="1"`.
+- [x] **Paso 5:** en todo `public/app.js` y `public/track.js`, `money` y las fechas usan `'es-CL'` en vez de `undefined`. Cambia `step="0.01"` por `step="1"` en los inputs de dinero. Quita el campo "Currency (ISO code)" de Configuración.
+- [x] **Paso 6:** `npm test` PASS. Commit `feat: reportes y márgenes en neto, formato es-CL`.
 
 ---
 

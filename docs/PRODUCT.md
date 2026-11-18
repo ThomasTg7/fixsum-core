@@ -102,7 +102,7 @@ New Chile installations default to CLP in whole pesos, the Santiago time zone, a
 - Two-week planner. Book, mark done, cancel. Bookings can also come from an AI assistant.
 
 ### Reports
-- Revenue, gross profit, tax collected, cost of goods, outstanding balances, deposits held, inventory value.
+- Gross and net sales revenue, gross profit, IVA collected, cost of goods, outstanding balances, deposits held, and inventory value. Repair profitability and technician commissions use revenue excluding IVA.
 - Daily sales, payments by method, top devices, top sellers.
 - **Profit by repair type:** jobs, revenue, parts cost, profit, profit per job, margin.
 - **Technicians:** tickets closed, hours logged, revenue, profit, revenue per hour, commission.
