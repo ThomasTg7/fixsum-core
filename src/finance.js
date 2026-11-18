@@ -12,15 +12,16 @@ function isCalendarDate(value) {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
-function listExpenses({ from = '', to = '', category = '', q = '', limit } = {}) {
+function listExpenses({ from = '', to = '', category = '', q = '', limit, offset = 0 } = {}) {
   if ((from && !isCalendarDate(from)) || (to && !isCalendarDate(to))) throw new AppError('Ingresa fechas válidas');
   if (from && to && from > to) throw new AppError('La fecha de inicio debe ser anterior o igual a la fecha de término');
   const like = '%' + q.trim() + '%';
+  const start = Math.max(0, Number.isSafeInteger(Number(offset)) ? Number(offset) : 0);
   return all(`SELECT * FROM expenses
     WHERE (? = '' OR date >= ?) AND (? = '' OR date <= ?) AND (? = '' OR category = ?)
       AND (description LIKE ? OR supplier_name LIKE ? OR supplier_rut LIKE ? OR folio LIKE ? OR category LIKE ?)
-    ORDER BY date DESC, id DESC LIMIT ?`,
-  from, from, to, to, category, category, like, like, like, like, like, lim(limit, 200));
+    ORDER BY date DESC, id DESC LIMIT ? OFFSET ?`,
+  from, from, to, to, category, category, like, like, like, like, like, lim(limit, 200), start);
 }
 
 function getExpense(id) {

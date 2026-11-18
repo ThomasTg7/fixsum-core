@@ -502,6 +502,8 @@ test('chile: gastos', async () => {
   }
   const listed = await call('GET', '/api/expenses?from=2026-10-05&to=2026-10-06&category=Arriendo&q=Arriendo&limit=1');
   assert.deepEqual(listed.body.map((e) => e.id), [rent.id]);
+  const secondPage = await call('GET', '/api/expenses?from=2026-10-05&to=2026-10-06&limit=1&offset=1');
+  assert.deepEqual(secondPage.body.map((e) => e.id), [rent.id]);
   const edit = await call('PUT', `/api/expenses/${invoice.id}`, { id: rent.id, iva: 1000, iva_credit: 0, folio: '0010' });
   assert.equal(edit.status, 200);
   assert.deepEqual([edit.body.id, edit.body.net, edit.body.iva, edit.body.total, edit.body.iva_credit], [invoice.id, 10000, 1000, 11000, 0]);

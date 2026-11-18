@@ -144,14 +144,14 @@ function renderLogin(name) {
 const NAV = [
   ['#/', 'Panel', 'tech'], ['#/tickets', 'Órdenes de trabajo', 'tech'], ['#/pos', 'Punto de venta', 'tech'], ['#/customers', 'Clientes', 'tech'],
   ['#/invoices', 'Ventas', 'tech'], ['#/appointments', 'Agenda', 'tech'], ['#/inventory', 'Inventario', 'tech'],
-  ['#/prices', 'Lista de precios', 'tech'], ['#/purchase-orders', 'Órdenes de compra', 'manager'], ['#/reports', 'Reportes', 'manager'], ['#/settings', 'Configuración', 'admin'],
+  ['#/prices', 'Lista de precios', 'tech'], ['#/purchase-orders', 'Órdenes de compra', 'manager'], ['#/gastos', 'Gastos', 'manager'], ['#/reports', 'Reportes', 'manager'], ['#/settings', 'Configuración', 'admin'],
 ];
 const ROUTES = [
   [/^\/$/, pageDashboard], [/^\/tickets$/, pageTickets], [/^\/tickets\/new$/, pageNewTicket], [/^\/tickets\/(\d+)$/, pageTicket],
   [/^\/customers$/, pageCustomers], [/^\/customers\/(\d+)$/, pageCustomer], [/^\/inventory$/, pageInventory], [/^\/inventory\/(\d+)$/, pageItem],
   [/^\/prices$/, pagePrices], [/^\/pos$/, pagePOS], [/^\/invoices$/, pageInvoices], [/^\/invoices\/(\d+)$/, pageInvoice],
   [/^\/purchase-orders$/, pagePOs], [/^\/purchase-orders\/(\d+)$/, pagePO], [/^\/appointments$/, pageAppointments],
-  [/^\/reports$/, pageReports], [/^\/settings(?:\/(\w+))?$/, pageSettings],
+  [/^\/gastos$/, pageGastos], [/^\/reports$/, pageReports], [/^\/settings(?:\/(\w+))?$/, pageSettings],
 ];
 window.addEventListener('hashchange', () => ME && route());
 function shell() {
@@ -178,7 +178,7 @@ function drawTimerBadge() {
 }
 async function route() {
   const path = location.hash.replace(/^#/, '').split('?')[0] || '/';
-  const need = [[/^\/settings/, 'admin'], [/^\/reports/, 'manager'], [/^\/purchase-orders/, 'manager']].find(([re]) => re.test(path))?.[1];
+  const need = [[/^\/settings/, 'admin'], [/^\/reports/, 'manager'], [/^\/purchase-orders/, 'manager'], [/^\/gastos$/, 'manager']].find(([re]) => re.test(path))?.[1];
   const main = shell();
   $('#side').classList.remove('open');
   $$('.side nav a').forEach((a) => a.classList.toggle('on', a.getAttribute('href') === '#' + (path.match(/^\/[\w-]*/)?.[0] || '/')));

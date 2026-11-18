@@ -111,7 +111,8 @@ The staff interface, printable documents and public repair tracking page use Chi
 - Two-week planner. Book, mark done, cancel. Bookings can also come from an AI assistant.
 
 ### Expenses
-- Managers can record and manage expenses through the REST API. Expense records include the document type, supplier, amounts in CLP and whether IVA credit and deductibility apply. The expense list supports date, category and text filters.
+- Managers can record, edit and delete expenses in Gastos. The monthly view shows net, IVA, total and creditable IVA amounts, and exports the month's records as CSV.
+- Expense records include the document type, supplier, amounts in CLP and whether IVA credit and deductibility apply. Invoices show an IVA preview and allow a manual IVA amount. The REST API supports date, category and text filters.
 
 ### Reports
 - Gross and net sales revenue, gross profit, IVA collected, cost of goods, outstanding balances, deposits held, and inventory value. Repair profitability and technician commissions use revenue excluding IVA.

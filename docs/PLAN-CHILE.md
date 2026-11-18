@@ -508,10 +508,12 @@ assert.ok((await call('GET', '/api/expenses?from=2026-10-01&to=2026-10-31')).bod
 **Interfaces:**
 - Produce: `pageGastos(el)` en `public/finanzas.js`, ruta `#/gastos` (rol `manager`) con pestañas `?tab=gastos|honorarios|sueldos`. La Fase 7 llena las otras dos pestañas.
 
-- [ ] **Paso 1:** lista de gastos del mes (selector `<input type="month">`) con columnas Fecha, Categoría, Proveedor, Documento, Neto, IVA, Total y "IVA crédito" (sí/no). Totales al pie. Botón "+ Registrar gasto" que abre un modal: los campos cambian según `doc_type` (factura pide neto y muestra el IVA calculado; los demás piden total). Categorías por `<datalist>` desde `S.expense_categories`. Editar y eliminar (con `confirm`).
-- [ ] **Paso 2:** botón "Exportar CSV" del mes (generado en el cliente, como el CSV de reposición existente).
-- [ ] **Paso 3:** verificación manual en `npm start`. La consola del navegador no debe mostrar errores de CSP. `npm test` PASS.
-- [ ] **Paso 4:** commit `feat: pantalla de gastos`.
+- [x] **Paso 1:** lista de gastos del mes (selector `<input type="month">`) con columnas Fecha, Categoría, Proveedor, Documento, Neto, IVA, Total y "IVA crédito" (sí/no). Totales al pie. Botón "+ Registrar gasto" que abre un modal: los campos cambian según `doc_type` (factura pide neto y muestra el IVA calculado; los demás piden total). Categorías por `<datalist>` desde `S.expense_categories`. Editar y eliminar (con `confirm`).
+- [x] **Paso 2:** botón "Exportar CSV" del mes (generado en el cliente, como el CSV de reposición existente).
+- [x] **Paso 3:** verificación manual en `npm start`. La consola del navegador no debe mostrar errores de CSP. `npm test` PASS.
+- [x] **Paso 4:** commit `feat: pantalla de gastos`.
+
+Verificación de la fase 6: 22 pruebas aprobadas en Node y 22 contra Wrangler local. En Chrome se comprobó el registro, edición y eliminación de gastos, los montos del mes, el CSV, la recepción de una orden de compra con factura y el acceso por rol. La consola quedó sin errores.
 
 ---
 
