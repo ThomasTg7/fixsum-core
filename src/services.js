@@ -3,6 +3,7 @@
 const crypto = require('node:crypto');
 const { tx, all, get, run } = require('./db');
 const notify = require('./notify');
+const { splitGross } = require('./chile');
 
 // Database constraint errors become clear messages instead of "Server error".
 function friendlyError(e) {
@@ -577,9 +578,10 @@ function calcTotals(lines, discount, taxRate) {
   const subtotal = money(lines.reduce((a, l) => a + l.qty * l.unit_price, 0));
   const taxableBase = lines.reduce((a, l) => a + (l.taxable ? l.qty * l.unit_price : 0), 0);
   const d = Math.min(Math.max(0, money(discount)), subtotal);
-  const taxable = Math.max(0, taxableBase - (subtotal ? d * (taxableBase / subtotal) : 0));
-  const tax = money(taxable * (taxRate / 100));
-  return { subtotal, discount: d, tax, total: money(subtotal - d + tax) };
+  const taxableGross = money(taxableBase - (subtotal ? d * taxableBase / subtotal : 0));
+  const { iva: tax } = splitGross(taxableGross, taxRate);
+  const total = subtotal - d;
+  return { subtotal, discount: d, tax, total, net: total - tax, exempt: total - taxableGross };
 }
 function createInvoice({ customer_id = null, ticket_id = null, lines = [], discount = 0, notes = '', payments = [] }, actor) {
   const s = getSettings();

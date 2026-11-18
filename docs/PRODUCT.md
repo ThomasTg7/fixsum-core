@@ -79,7 +79,7 @@ New Chile installations default to CLP in whole pesos, the Santiago time zone, a
 
 ### Point of sale and invoices
 - Product tiles, search and barcode scanning (any USB/Bluetooth scanner that types).
-- Edit quantity and price, discount, sales tax (one shop-wide rate, with per-item taxable/non-taxable).
+- Edit quantity, price and discount. Taxable sales prices include IVA at the shop's configured rate. Discounts are shared proportionally between taxable and exempt items before calculating the included IVA.
 - Payment methods: cash (with change calculation), card, bank transfer, store credit, other.
 - **Card payments by design:** cards run on the shop's own terminal, so the shop keeps its processor and rates, and card numbers never enter OpenRepairPOS (no card data to protect, no processor lock-in). The payment is then recorded here. Public wording: present this as a benefit, not as a missing feature (owner decision 2026-11-04).
 - Partial payments and unpaid invoices. One-click invoice from a ticket.

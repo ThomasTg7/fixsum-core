@@ -273,3 +273,15 @@ test('chile: helpers de IVA', () => {
   assert.equal(netPrice(11900, 1, 19), 10000);
   assert.equal(netPrice(5000, 0, 19), 5000);
 });
+
+test('chile: iva incluido', async () => {
+  assert.equal((await call('POST', '/api/login', { email: 'o@x.com', password: 'password123' })).status, 200);
+  let inv = (await call('POST', '/api/invoices', { lines: [{ description: 'Pantalla', unit_price: 11900, taxable: 1 }] })).body;
+  assert.equal(inv.total, 11900); assert.equal(inv.tax, 1900);
+  inv = (await call('POST', '/api/invoices', { lines: [{ description: 'Batería', unit_price: 10000, taxable: 1 }] })).body;
+  assert.equal(inv.total, 10000); assert.equal(inv.tax, 1597);
+  // iva incluido con exento y descuento (Foco de revisión 1)
+  inv = (await call('POST', '/api/invoices', { discount: 1690, lines: [
+    { description: 'Afecto', unit_price: 11900, taxable: 1 }, { description: 'Exento', unit_price: 5000, taxable: 0 }] })).body;
+  assert.equal(inv.subtotal, 16900); assert.equal(inv.total, 15210); assert.equal(inv.tax, 1710);
+});

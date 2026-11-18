@@ -560,6 +560,13 @@ async function pagePrices(el) {
 }
 
 // ------------------------------------------------------------------ point of sale
+// Igual que src/chile.js — mantener sincronizado
+function splitGross(gross, ratePct) {
+  gross = Math.round(gross);
+  const net = Math.round(gross / (1 + ratePct / 100));
+  return { net, iva: gross - net };
+}
+
 async function pagePOS(el) {
   const cart = []; let customer = null; let discount = 0;
   const items = await GET('/items');
@@ -574,15 +581,17 @@ async function pagePOS(el) {
   };
   const add = (i) => { const l = cart.find((x) => x.item_id === i.id); l ? l.qty++ : cart.push({ item_id: i.id, description: i.name, qty: 1, unit_price: i.price, taxable: i.taxable }); draw(); };
   const totals = () => {
-    const sub = cart.reduce((a, l) => a + l.qty * l.unit_price, 0);
-    const taxBase = cart.reduce((a, l) => a + (l.taxable ? l.qty * l.unit_price : 0), 0);
-    const disc = Math.min(discount, sub); const tax = Math.max(0, taxBase - (sub ? disc * taxBase / sub : 0)) * (S.tax_rate / 100);
-    return { sub, disc, tax: Math.round(tax * 100) / 100, total: Math.round((sub - disc + tax) * 100) / 100 };
+    const sub = Math.round(cart.reduce((a, l) => a + l.qty * Math.round(l.unit_price), 0));
+    const taxBase = cart.reduce((a, l) => a + (l.taxable ? l.qty * Math.round(l.unit_price) : 0), 0);
+    const disc = Math.min(Math.max(0, Math.round(discount)), sub);
+    const taxableGross = Math.round(taxBase - (sub ? disc * taxBase / sub : 0));
+    const { iva: tax } = splitGross(taxableGross, Number(S.tax_rate) || 0);
+    return { sub, disc, tax, total: sub - disc };
   };
   const drawTotals = () => {
     const t = totals();
     const box = $('#tot'); if (!box) return;
-    box.innerHTML = `<tr><td>Subtotal</td><td class="right">${money(t.sub)}</td></tr><tr><td>Discount</td><td class="right">−${money(t.disc)}</td></tr><tr><td>Tax (${esc(S.tax_rate)}%)</td><td class="right">${money(t.tax)}</td></tr><tr class="grand"><td>Total</td><td class="right">${money(t.total)}</td></tr>`;
+    box.innerHTML = `<tr><td>Subtotal</td><td class="right">${money(t.sub)}</td></tr><tr><td>Descuento</td><td class="right">−${money(t.disc)}</td></tr><tr><td>IVA incluido (${esc(S.tax_rate)}%)</td><td class="right">${money(t.tax)}</td></tr><tr class="grand"><td>Total</td><td class="right">${money(t.total)}</td></tr>`;
   };
   // Inputs update the cart and totals on every keystroke without rebuilding the buttons,
   // so a click on Cash/Card right after typing is never lost.
@@ -603,7 +612,7 @@ async function pagePOS(el) {
       if (!lines.length) throw new Error('Cart is empty');
       const method = b.dataset.pay; let reference = '';
       const total = totals().total;
-      if (method === 'cash') { const given = prompt(`Total ${money(total)} — cash received?`, total.toFixed(2)); if (given === null) return; if (Number(given) < total) throw new Error('Cash received is less than the total — use "Save unpaid" and take a partial payment on the invoice.'); const ch = Number(given) - total; if (ch > 0.004) alert(`Change due: ${money(ch)}`); }
+      if (method === 'cash') { const given = prompt(`Total ${money(total)} — cash received?`, String(total)); if (given === null) return; if (Number(given) < total) throw new Error('Cash received is less than the total — use "Save unpaid" and take a partial payment on the invoice.'); const ch = Number(given) - total; if (ch > 0.004) alert(`Change due: ${money(ch)}`); }
       if (method === 'card') { const ref = prompt('Card reference / last 4 (optional)'); if (ref === null) return; reference = ref; }
       const inv = await POST('/invoices', { customer_id: customer?.id || null, lines, discount, payments: method ? [{ method, reference }] : [] });
       toast('Sale ' + inv.number + ' saved'); location.hash = '#/invoices/' + inv.id;

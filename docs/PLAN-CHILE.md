@@ -199,7 +199,7 @@ taxableG = money(Σ afectas - (subtotal ? d * Σafectas / subtotal : 0))
 total    = subtotal - d ;  tax = iva ;  exempt = total - taxableG ; net = total - tax
 ```
 
-- [ ] **Paso 1: tests que fallan** (`test('chile: iva incluido', ...)`, inicia sesión al comienzo con las credenciales del primer test):
+- [x] **Paso 1: tests que fallan** (`test('chile: iva incluido', ...)`, inicia sesión al comienzo con las credenciales del primer test):
 ```js
 let inv = (await call('POST', '/api/invoices', { lines: [{ description: 'Pantalla', unit_price: 11900, taxable: 1 }] })).body;
 assert.equal(inv.total, 11900); assert.equal(inv.tax, 1900);
@@ -210,11 +210,11 @@ inv = (await call('POST', '/api/invoices', { discount: 1690, lines: [
   { description: 'Afecto', unit_price: 11900, taxable: 1 }, { description: 'Exento', unit_price: 5000, taxable: 0 }] })).body;
 assert.equal(inv.subtotal, 16900); assert.equal(inv.total, 15210); assert.equal(inv.tax, 1710);
 ```
-- [ ] **Paso 2:** corre `npm test`. Esperado: FAIL (hoy el IVA se suma encima).
-- [ ] **Paso 3:** reescribe `calcTotals` con el algoritmo de arriba.
-- [ ] **Paso 4:** replica el algoritmo en `totals()` del POS (`public/app.js`). No se puede hacer `require` en el frontend: copia una `splitGross` mínima en `app.js` con el comentario `// Igual que src/chile.js — mantener sincronizado`. Cambia `total.toFixed(2)` por `String(total)`. En el cuadro de totales muestra: Subtotal, Descuento, **"IVA incluido (19%)"** y Total.
-- [ ] **Paso 5:** corre `npm test`. Esperado: todo PASS.
-- [ ] **Paso 6:** commit `feat: precios con IVA incluido en ventas y POS`.
+- [x] **Paso 2:** corre `npm test`. Esperado: FAIL (hoy el IVA se suma encima).
+- [x] **Paso 3:** reescribe `calcTotals` con el algoritmo de arriba.
+- [x] **Paso 4:** replica el algoritmo en `totals()` del POS (`public/app.js`). No se puede hacer `require` en el frontend: copia una `splitGross` mínima en `app.js` con el comentario `// Igual que src/chile.js — mantener sincronizado`. Cambia `total.toFixed(2)` por `String(total)`. En el cuadro de totales muestra: Subtotal, Descuento, **"IVA incluido (19%)"** y Total.
+- [x] **Paso 5:** corre `npm test`. Esperado: todo PASS.
+- [x] **Paso 6:** commit `feat: precios con IVA incluido en ventas y POS`.
 
 ### Tarea 1.3: Reportes, márgenes y comisiones en neto
 
