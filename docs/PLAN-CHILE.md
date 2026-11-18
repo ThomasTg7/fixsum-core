@@ -302,12 +302,12 @@ assert.ok((await call('GET', '/api/dashboard')).body.ready_for_pickup >= 1);
 
 **Archivos:** `public/app.js` (resto de secciones), `public/track.html`, `public/track.js`
 
-- [ ] **Paso 1:** traduce las secciones restantes. Botones de pago: "Efectivo", "Tarjeta", "Transferencia", "Guardar impaga", "Limpiar". Prompts: "Total $X — ¿efectivo recibido?", "Vuelto: $X", "Referencia / últimos 4 dígitos (opcional)". Motivos de ajuste de stock: `['Recibido', 'Dañado', 'Devuelto al proveedor (RMA)', 'Perdido', 'Corrección']`.
-- [ ] **Paso 2:** `track.html`/`track.js`: `lang="es-CL"`, textos con "usted" ("Fecha estimada de entrega", "Presupuesto", "Novedades del técnico").
-- [ ] **Paso 3:** la API key de MCP (`prompt('Name this key…')`) → "Nombre de la llave (p. ej. "Claude", "ChatGPT", "Zapier")". Mantén las instrucciones de conexión, traducidas.
-- [ ] **Paso 4:** busca restos con `grep -nE "'(New|Save|Cancel|Edit|Delete|Add|Search|Customer|Ticket|Invoice|Total|Price|Stock|Settings|Loading|Done)\b|>(New|Save|Cancel|Edit|Add|Search)\b" public/*.js public/*.html`. Revisa cada coincidencia.
-- [ ] **Paso 5:** verificación manual de todas las pantallas (incluida una venta en el POS y la impresión). `npm test` PASS.
-- [ ] **Paso 6:** commit `feat: interfaz en español (inventario, POS, ventas, configuración, seguimiento)`.
+- [x] **Paso 1:** traduce las secciones restantes. Botones de pago: "Efectivo", "Tarjeta", "Transferencia", "Guardar impaga", "Limpiar". Prompts: "Total $X — ¿efectivo recibido?", "Vuelto: $X", "Referencia / últimos 4 dígitos (opcional)". Motivos de ajuste de stock: `['Recibido', 'Dañado', 'Devuelto al proveedor (RMA)', 'Perdido', 'Corrección']`.
+- [x] **Paso 2:** `track.html`/`track.js`: `lang="es-CL"`, textos con "usted" ("Fecha estimada de entrega", "Presupuesto", "Novedades del técnico").
+- [x] **Paso 3:** la API key de MCP (`prompt('Name this key…')`) → "Nombre de la llave (p. ej. "Claude", "ChatGPT", "Zapier")". Mantén las instrucciones de conexión, traducidas.
+- [x] **Paso 4:** busca restos con `grep -nE "'(New|Save|Cancel|Edit|Delete|Add|Search|Customer|Ticket|Invoice|Total|Price|Stock|Settings|Loading|Done)\b|>(New|Save|Cancel|Edit|Add|Search)\b" public/*.js public/*.html`. Revisa cada coincidencia.
+- [x] **Paso 5:** verificación manual de todas las pantallas (incluida una venta en el POS y la impresión). `npm test` PASS.
+- [x] **Paso 6:** commit `feat: interfaz en español (inventario, POS, ventas, configuración, seguimiento)`.
 
 ---
 

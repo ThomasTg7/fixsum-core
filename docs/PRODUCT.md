@@ -61,7 +61,7 @@ Repair status defaults, checklists, repair types, customer notifications and dem
 
 REST errors and MCP instructions, tool titles and descriptions use Chilean Spanish. MCP tool names and input fields keep their existing names.
 
-Setup, sign-in, the main navigation, dashboard, repair orders and customer screens use Chilean Spanish.
+The staff interface, printable documents and public repair tracking page use Chilean Spanish. Sales printouts are internal documents with no tax validity.
 
 ### Repair tickets
 - Check in a device: customer, device type, brand, model, IMEI/serial, passcode, problem, priority, due date.
