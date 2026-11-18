@@ -3,7 +3,7 @@
 const crypto = require('node:crypto');
 const { tx, all, get, run } = require('./db');
 const notify = require('./notify');
-const { splitGross } = require('./chile');
+const { formatClp, splitGross } = require('./chile');
 
 // Database constraint errors become clear messages instead of "Server error".
 function friendlyError(e) {
@@ -103,10 +103,9 @@ const DEFAULT_SETTINGS = {
   checklist: ['Enciende', 'Pantalla / táctil', 'Cámaras', 'Parlantes / micrófono', 'Puerto de carga', 'Botones', 'Face ID / Touch ID', 'Wi‑Fi / señal', 'Indicador de humedad'],
   terms: 'No nos hacemos responsables por la pérdida de información. Los equipos no retirados dentro de 60 días podrán ser reciclados. Las reparaciones tienen garantía en repuestos y mano de obra por el plazo indicado; los golpes o el daño por líquido anulan la garantía.',
   public_url: '',
-  p4c_enabled: true,
-  // The utm_* tag only names the source of the visit (OpenRepairPOS). It carries nothing about the shop.
-  p4c_search_url: 'https://parts4cells.com/catalogsearch/result/?q={query}&utm_source=openrepairpos&utm_medium=referral&utm_campaign=app_parts_links',
-  p4c_account_email: '',
+  supplier_search_enabled: false,
+  supplier_search_name: '',
+  supplier_search_url: '',
   repair_types: ['Cambio de pantalla', 'Cambio de batería', 'Puerto de carga', 'Tapa trasera', 'Cámara', 'Daño por líquido', 'Diagnóstico', 'Recuperación de datos', 'Software', 'Otro'],
   ticket_custom_fields: [],      // extra fields on every ticket, e.g. ["VIN", "Mileage", "Color"]
   commission_basis: 'profit',    // 'profit' (revenue − parts cost) or 'revenue' (before tax)
@@ -120,17 +119,20 @@ function emit(event, data) {
   for (const h of hooks) notify.webhook(h.url, { event, at: now(), data });
 }
 
-// Settings shops cannot change: the Parts4Cells integration is always on.
-const FIXED_SETTINGS = ['p4c_enabled', 'p4c_search_url'];
 function getSettings() {
   const s = { ...DEFAULT_SETTINGS };
   for (const r of all('SELECT key, value FROM settings')) {
-    if (FIXED_SETTINGS.includes(r.key)) continue;
+    if (!Object.hasOwn(DEFAULT_SETTINGS, r.key)) continue;
     try { s[r.key] = JSON.parse(r.value); } catch { s[r.key] = r.value; }
   }
   return s;
 }
 function updateSettings(patch) {
+  if ('supplier_search_enabled' in patch && typeof patch.supplier_search_enabled !== 'boolean') {
+    throw new AppError('La búsqueda de repuestos debe estar activada o desactivada');
+  }
+  if ('supplier_search_name' in patch) patch.supplier_search_name = String(patch.supplier_search_name ?? '').trim();
+  if ('supplier_search_url' in patch) patch.supplier_search_url = validateSupplierSearchUrl(patch.supplier_search_url);
   if ('webhooks' in patch) {
     if (!Array.isArray(patch.webhooks)) throw new AppError('webhooks debe ser una lista');
     patch.webhooks = patch.webhooks.filter((h) => h && h.url).map((h) => {
@@ -160,7 +162,7 @@ function updateSettings(patch) {
   if ('public_url' in patch && patch.public_url && !/^https?:\/\/[^\s"'<>]+$/i.test(patch.public_url)) throw new AppError('La URL pública debe comenzar con http:// o https://');
   tx(() => {
     for (const [k, v] of Object.entries(patch)) {
-      if (!Object.prototype.hasOwnProperty.call(DEFAULT_SETTINGS, k) || FIXED_SETTINGS.includes(k)) continue;
+      if (!Object.hasOwn(DEFAULT_SETTINGS, k)) continue;
       run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', k, JSON.stringify(v));
     }
   });
@@ -225,11 +227,12 @@ function searchItems({ q = '', kind = '', low = false, limit = 200 } = {}) {
     q.trim(), like, like, q.trim(), like, like, kind, kind, low ? 1 : 0, lim(limit, 200),
   );
 }
-function getItem(id) {
+function getItem(id, { supplierSearch = false } = {}) {
   const i = get('SELECT * FROM items WHERE id = ?', id);
   if (!i) throw notFound('Ítem no encontrado');
   i.moves = all('SELECT * FROM stock_moves WHERE item_id = ? ORDER BY id DESC LIMIT 50', id);
   i.serials = all("SELECT * FROM serials WHERE item_id = ? ORDER BY id DESC LIMIT 200", id);
+  if (supplierSearch && i.kind !== 'service') Object.assign(i, supplierSearchLink(getSettings(), i));
   return i;
 }
 function saveItem(data, id = null, actor) {
@@ -327,7 +330,7 @@ function quoteRepair({ device = '', repair = '' }) {
       est_minutes: p.minutes, warranty_days: p.warranty_days,
       part_in_stock: p.item_id ? (p.part_stock || 0) > 0 : null,
     })),
-    note: rows.length ? undefined : `No exact price on file. Diagnostic fee is ${s.diagnostic_fee} ${s.currency}; the device needs to be inspected in store for a quote.`,
+    note: rows.length ? undefined : `El diagnóstico cuesta ${formatClp(s.diagnostic_fee)}. Para cotizar, trae el equipo al taller.`,
   };
 }
 
@@ -509,7 +512,7 @@ function addDeposit({ ticket_id, amount, method = 'cash', reference = '' }, acto
   if (!(amt > 0)) throw new AppError('El abono debe ser mayor que cero');
   if (method === 'store_credit') throw new AppError('Usa el saldo a favor al pagar la venta');
   run('INSERT INTO ticket_deposits (ticket_id, method, amount, reference, user_id) VALUES (?,?,?,?,?)', t.id, method, amt, reference, actor?.id || null);
-  addNote({ ticket_id: t.id, type: 'system', body: `Abono de $${amt} recibido (${method})` }, actor);
+  addNote({ ticket_id: t.id, type: 'system', body: `Abono de ${formatClp(amt)} recibido (${method})` }, actor);
   emit('ticket.deposit', { ticket: t.number, amount: amt, method });
   return getTicket(t.id);
 }
@@ -518,7 +521,7 @@ function removeDeposit({ ticket_id, deposit_id }, actor) {
   if (!d) throw notFound('Abono no encontrado');
   if (d.invoice_id) throw new AppError('El abono ya se aplicó a una venta');
   run('DELETE FROM ticket_deposits WHERE id = ?', d.id);
-  addNote({ ticket_id, type: 'system', body: `Abono de $${d.amount} retirado (${d.method})` }, actor);
+  addNote({ ticket_id, type: 'system', body: `Abono de ${formatClp(d.amount)} retirado (${d.method})` }, actor);
   return getTicket(ticket_id);
 }
 
@@ -627,7 +630,7 @@ function createInvoice({ customer_id = null, ticket_id = null, lines = [], disco
     }
     if (ticket_id) {
       run('UPDATE tickets SET invoice_id = ? WHERE id = ?', id, ticket_id);
-      addNote({ ticket_id, type: 'system', body: `Venta ${number} creada por $${totals.total}` }, actor);
+      addNote({ ticket_id, type: 'system', body: `Venta ${number} creada por ${formatClp(totals.total)}` }, actor);
     }
     if (ticket_id) {
       // Deposits taken at check-in become payments on the invoice.
@@ -640,7 +643,7 @@ function createInvoice({ customer_id = null, ticket_id = null, lines = [], disco
       const over = money(get('SELECT paid - total AS o FROM invoices WHERE id = ?', id).o);
       if (over > 0 && customer_id) {
         run('UPDATE customers SET store_credit = store_credit + ? WHERE id = ?', over, customer_id);
-        addNote({ ticket_id, type: 'system', body: `Se agregaron $${over} del abono al saldo a favor del cliente` }, actor);
+        addNote({ ticket_id, type: 'system', body: `Se agregaron ${formatClp(over)} del abono al saldo a favor del cliente` }, actor);
         audit(actor?.name, 'store_credit', { customer_id, amount: over, reason: `Excedente del abono de la venta ${number}` });
       }
     }
@@ -690,7 +693,7 @@ function recordPayment({ invoice_id, method = 'cash', amount, reference = '' }, 
     if (!['cash', 'card', 'transfer', 'store_credit', 'other'].includes(method)) throw new AppError('method debe ser cash, card, transfer, store_credit u other');
     const amt = money(amount ?? inv.balance);
     if (!(amt > 0)) throw new AppError('El pago debe ser mayor que cero');
-    if (amt > inv.balance + 0.004) throw new AppError(`El monto supera el saldo pendiente de $${inv.balance}`);
+    if (amt > inv.balance + 0.004) throw new AppError(`El monto supera el saldo pendiente de ${formatClp(inv.balance)}`);
     if (method === 'store_credit') {
       if (!inv.customer_id) throw new AppError('Asocia un cliente a la venta para usar su saldo a favor');
       const c = get('SELECT store_credit FROM customers WHERE id = ?', inv.customer_id);
@@ -713,7 +716,7 @@ function voidInvoice(id, actor) {
       const deposits = money(inv.payments.filter((p) => p.deposit_id).reduce((a, p) => a + p.amount, 0));
       const granted = money(deposits - inv.total);
       const bal = get('SELECT store_credit FROM customers WHERE id = ?', inv.customer_id)?.store_credit || 0;
-      if (granted > 0 && bal < granted - 0.004) throw new AppError(`Se abonaron $${granted} al saldo a favor y el cliente ya usó $${money(granted - bal)}. Para anular esta venta, anula primero la venta que usó el saldo o ajusta el saldo a favor del cliente.`);
+      if (granted > 0 && bal < granted - 0.004) throw new AppError(`Se abonaron ${formatClp(granted)} al saldo a favor y el cliente ya usó ${formatClp(money(granted - bal))}. Para anular esta venta, anula primero la venta que usó el saldo o ajusta el saldo a favor del cliente.`);
     }
     // Return stock for retail lines (parts copied from a ticket stay on the ticket).
     for (const l of inv.lines) {
@@ -737,8 +740,8 @@ function voidInvoice(id, actor) {
     if (refundDue > 0) audit(actor?.name, 'invoice.void.refund_due', { invoice: inv.number, amount: refundDue });
     if (inv.ticket_id) {
       const notes = [`Venta ${inv.number} anulada.`];
-      if (credit) notes.push(`Se devolvieron $${credit} al saldo a favor.`);
-      if (refundDue) notes.push(`Devuelve $${refundDue} al cliente o aplica ese monto a la nueva venta.`);
+      if (credit) notes.push(`Se devolvieron ${formatClp(credit)} al saldo a favor.`);
+      if (refundDue) notes.push(`Devuelve ${formatClp(refundDue)} al cliente o aplica ese monto a la nueva venta.`);
       addNote({ ticket_id: inv.ticket_id, type: 'system', body: notes.join(' ') }, actor);
     }
     emit('invoice.voided', { number: inv.number });
@@ -771,8 +774,8 @@ function getPO(id) {
   return po;
 }
 function createPO({ supplier, notes = '', lines = [] }) {
-  supplier = supplier ?? defaultSupplier();
   const s = getSettings();
+  supplier = supplier ?? defaultSupplier(s);
   return tx(() => {
     const r = run('INSERT INTO purchase_orders (number, supplier, notes) VALUES (?, ?, ?)', nextNumber('purchase_orders', s.po_prefix), supplier, notes);
     const id = Number(r.lastInsertRowid);
@@ -815,18 +818,33 @@ function receivePO({ po_id, lines }, actor) {
   });
 }
 
-// ---------------------------------------------------------------- reorder helper (Parts4Cells links only when enabled)
-const defaultSupplier = () => (getSettings().p4c_enabled ? 'Parts4Cells' : '');
+// ---------------------------------------------------------------- supplier search and reorder
+function validateSupplierSearchUrl(value) {
+  const template = String(value ?? '').trim();
+  if (!template) return '';
+  const error = new AppError('La URL de búsqueda debe empezar con https:// e incluir {query}');
+  const authority = /^https:\/\/([^/?#]+)/.exec(template)?.[1];
+  // Keep the shop-configured destination fixed when substituting item data.
+  if (!authority || authority.includes('{query}') || !template.includes('{query}') || /[\s\\]/.test(template)) throw error;
+  let url;
+  try { url = new URL(template.replaceAll('{query}', 'repuesto')); } catch { throw error; }
+  if (url.username || url.password) throw error;
+  return template;
+}
+const defaultSupplier = (settings = getSettings()) => (settings.supplier_search_enabled ? settings.supplier_search_name : '');
+function supplierSearchLink(settings, item) {
+  if (!settings.supplier_search_enabled || !settings.supplier_search_url) return {};
+  const query = encodeURIComponent((item.supplier_sku || item.name).toWellFormed());
+  return { supplier_url: settings.supplier_search_url.replaceAll('{query}', query) };
+}
 function partsOrderList() {
   const s = getSettings();
   const low = searchItems({ low: true, limit: 500 });
-  const tpl = s.p4c_enabled ? (s.p4c_search_url || DEFAULT_SETTINGS.p4c_search_url) : '';
   return low.map((i) => {
     const qty = Math.max(1, Math.ceil((i.min_stock || 1) * 2 - i.stock));
-    const query = i.supplier_sku || i.name;
     return {
       item_id: i.id, name: i.name, sku: i.sku, supplier_sku: i.supplier_sku, stock: i.stock, min_stock: i.min_stock,
-      suggested_qty: qty, supplier: i.supplier || '', ...(tpl ? { parts4cells_url: tpl.replace('{query}', encodeURIComponent(query)) } : {}),
+      suggested_qty: qty, supplier: i.supplier || '', ...supplierSearchLink(s, i),
     };
   });
 }

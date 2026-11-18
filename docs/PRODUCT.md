@@ -7,7 +7,7 @@ The single source of truth for what OpenRepairPOS is and does. The website, guid
 - **Website:** https://openrepairpos.com
 - **Source code:** https://github.com/turkert/openrepairpos
 - **License:** MIT (free to use, change and share, including commercially)
-- **Made by:** OpenRepairPOS, an independent open-source project (MIT), maintained by its contributors. The app includes a built-in Parts4Cells reorder integration that cannot be switched off (owner decision 2026-11-03); the maintainers have a working relationship with Parts4Cells, which is disclosed on the website's disclosure page.
+- **Made by:** OpenRepairPOS, an independent open-source project (MIT), maintained by its contributors.
 
 ---
 
@@ -55,7 +55,7 @@ A Cloudflare install is a copy in the shop's GitHub account. It does **not** upd
 
 ## What it does today
 
-New Chile installations default to CLP in whole pesos, the Santiago time zone, and a 19% tax rate. The default diagnostic fee is $15.000, and the default prefixes are OT- for repair tickets, V- for sales, and OC- for purchase orders.
+New Chile installations default to CLP in whole pesos, the Santiago time zone, and a 19% tax rate. The staff app and public tracking page display CLP with thousands separators and no decimals, including four-digit amounts such as $1.000. The default diagnostic fee is $15.000, and the default prefixes are OT- for repair tickets, V- for sales, and OC- for purchase orders.
 
 Repair status defaults, checklists, repair types, customer notifications and demo data use Chilean Spanish. The status migration translates the former default labels on existing tickets and in status settings while preserving custom labels.
 
@@ -102,7 +102,7 @@ The staff interface, printable documents and public repair tracking page use Chi
 - Serial/IMEI numbers per item.
 - Stock count screen. CSV import.
 - Purchase orders: create, mark ordered, receive in full or in part. Receiving updates stock and cost.
-- **Parts4Cells reorder list:** low-stock items with suggested quantities and a "Find on Parts4Cells" link each, a downloadable order list, and one click to turn them into a purchase order. It links to Parts4Cells' search; it doesn't place orders or check live prices or stock. The links carry a fixed tag (`utm_source=openrepairpos&utm_medium=referral&utm_campaign=app_parts_links`) so Parts4Cells can count visits from the app; the tag is the same for every shop and identifies no one (owner decision 2026-11-04). The app's Referrer-Policy is same-origin, so the shop's address isn't sent either.
+- **Reorder list and supplier search:** low-stock items with suggested quantities, a downloadable list and one-click purchase order creation. In Configuración → Proveedor, the shop can enable search and enter a supplier name and HTTPS URL with a `{query}` placeholder. Search is off by default. When enabled with a URL, the item details and reorder list show search links, and the reorder CSV includes `enlace_proveedor`. The app substitutes only the encoded supplier SKU or item name and sends no referrer. Suppliers already saved on items and purchase orders stay as entered.
 
 ### Appointments
 - Two-week planner. Book, mark done, cancel. Bookings can also come from an AI assistant.
@@ -128,10 +128,10 @@ OpenRepairPOS includes an MCP server, the standard way AI assistants connect to 
 - "Check in an iPhone 13 screen for Maria, 713-555-0142, deposit $50 cash"
 - "Mark T-1004 ready for pickup"
 - "Book Kevin tomorrow at 3pm"
-- "What's low on stock? Make a Parts4Cells purchase order"
+- "¿Qué ítems tienen stock bajo? Crea una orden de compra para reponerlos."
 - "Profit by repair type this month?"
 
-**Tools available to the AI:** search, fetch, find/get/create customer, list/get/create ticket, change status, add note, add part or labor, record deposit, log repair time, quote repair (from the price list), search inventory, adjust stock, Parts4Cells reorder list, create purchase order, create/get invoice, record payment, list/book appointments, shop report, shop info.
+**Tools available to the AI:** search, fetch, find/get/create customer, list/get/create ticket, change status, add note, add part or labor, record deposit, log repair time, quote repair (from the price list), search inventory, adjust stock, reorder list with optional supplier search links, create purchase order, create/get invoice, record payment, list/book appointments, shop report, shop info.
 
 **How to connect:**
 1. In OpenRepairPOS: Settings → AI & API → Create key. Copy the MCP link.
@@ -191,6 +191,6 @@ Don't claim these as available. Public wording: **"We're working on it."** Never
 - Say **"works with Claude and ChatGPT"** with the plan notes above. Don't claim support for other assistants unless tested.
 - **Competitors:** openrepairpos.com may name competitors anywhere on the site, including the blog (owner decision 2026-11-06). Say nothing promotional about them, compare on criteria where OpenRepairPOS truly wins, take every competitor price or limit from the vendor's own page with the date checked (evidence in `operations/research/`), never state anything false or misleading, and list what OpenRepairPOS doesn't have yet plainly.
 - Don't use competitors' logos, screenshots or wording.
-- **Independent project:** don't present OpenRepairPOS as a Parts4Cells product or say it is sponsored by Parts4Cells. Do keep the disclosure: the app has built-in Parts4Cells reorder links (always on; buying through them is optional, any supplier can be used) and the maintainers have a working relationship with Parts4Cells.
-- **Zero data collection:** the app sends no analytics, usage data, owner emails or shop data to the project or anyone else (owner decision 2026-11-03). Never add telemetry without changing this file and the website first. The fixed utm tag on Parts4Cells links is not telemetry: the app sends nothing; it only labels the link the shop chooses to click.
+- **Independent project:** each shop chooses its own parts supplier.
+- **Zero data collection:** the app sends no analytics, usage data, owner emails or shop data to the project or anyone else (owner decision 2026-11-03). Never add telemetry without changing this file and the website first.
 - Missing features: say **"We're working on it"**, never a date.

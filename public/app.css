@@ -122,7 +122,7 @@ tr.overdue td:first-child { box-shadow: inset 3px 0 var(--danger); }
 .auth .card { width: min(400px, 100%); }
 .code { font-family: var(--mono); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; word-break: break-all; font-size: 12px; white-space: pre-wrap; }
 .bar { height: 8px; background: var(--brand); border-radius: 4px; }
-.p4c { border: 1px solid var(--brand); background: var(--brand-soft); }
+.supplier, .api-key { border: 1px solid var(--brand); background: var(--brand-soft); }
 
 /* printing: only the #print area is shown */
 #print-area { display: none; }

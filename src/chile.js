@@ -1,5 +1,10 @@
 'use strict';
 
+const clp = new Intl.NumberFormat('es-CL', {
+  style: 'currency', currency: 'CLP', useGrouping: 'always', minimumFractionDigits: 0, maximumFractionDigits: 0,
+});
+const formatClp = (amount) => clp.format(amount);
+
 function splitGross(gross, ratePct) {
   gross = Math.round(gross);
   const net = Math.round(gross / (1 + ratePct / 100));
@@ -22,4 +27,4 @@ const REGIME_DEFAULTS = {
 };
 const DISCLAIMER = 'Estimación referencial. No reemplaza a tu contador ni al SII.';
 
-module.exports = { splitGross, addIva, netPrice, REGIME_DEFAULTS, DISCLAIMER };
+module.exports = { formatClp, splitGross, addIva, netPrice, REGIME_DEFAULTS, DISCLAIMER };

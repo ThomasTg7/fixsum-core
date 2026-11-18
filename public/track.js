@@ -1,6 +1,9 @@
 // Public repair-status page. Shows only what the shop chose to share (no internal notes or passcodes).
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const money = (n) => new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP' }).format(Number(n) || 0);
+const clp = new Intl.NumberFormat('es-CL', {
+  style: 'currency', currency: 'CLP', useGrouping: 'always', minimumFractionDigits: 0, maximumFractionDigits: 0,
+});
+const money = (n) => clp.format(Number(n) || 0);
 const code = location.pathname.split('/').pop();
 fetch('/api/track/' + encodeURIComponent(code)).then((r) => r.ok ? r.json() : Promise.reject()).then((t) => {
   document.title = `${t.store.name} – ${t.number}`;

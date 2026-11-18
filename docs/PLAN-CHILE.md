@@ -322,7 +322,7 @@ assert.ok((await call('GET', '/api/dashboard')).body.ready_for_pickup >= 1);
 **Interfaces:**
 - Produce: settings `supplier_search_enabled: false`, `supplier_search_name: ''`, `supplier_search_url: ''`. Las filas de `partsOrderList()` llevan `supplier_url` (en vez de `parts4cells_url`) solo cuando la búsqueda está habilitada y hay URL.
 
-- [ ] **Paso 1:** reemplaza el test "Parts4Cells integration is always on…" por `t.test('proveedor de búsqueda configurable', ...)`:
+- [x] **Paso 1:** reemplaza el test "Parts4Cells integration is always on…" por `t.test('proveedor de búsqueda configurable', ...)`:
 ```js
 let st = (await call('GET', '/api/settings')).body;
 assert.equal(st.supplier_search_enabled, false);
@@ -330,15 +330,17 @@ assert.equal(st.p4c_enabled, undefined);
 assert.equal((await call('PUT', '/api/settings', { supplier_search_url: 'http://x.cl/?q={query}' })).status, 400);
 assert.equal((await call('PUT', '/api/settings', { supplier_search_url: 'https://x.cl/buscar' })).status, 400); // falta {query}
 await call('PUT', '/api/settings', { supplier_search_enabled: true, supplier_search_name: 'Repuestos Chile', supplier_search_url: 'https://x.cl/?q={query}' });
-const list = (await call('GET', '/api/reorder')).body; // usa la ruta real de partsOrderList en src/api.js
+const list = (await call('GET', '/api/parts-order-list')).body;
 assert.ok(list.every((r) => r.supplier_url.startsWith('https://x.cl/?q=')));
 ```
-- [ ] **Paso 2:** `npm test`. Esperado: FAIL.
-- [ ] **Paso 3:** elimina `p4c_enabled`, `p4c_search_url` y `p4c_account_email` de `DEFAULT_SETTINGS`; deja `FIXED_SETTINGS = []` (o elimínalo junto con sus usos). Valida en `updateSettings`: si `supplier_search_url` no está vacía, debe empezar con `https://` y contener `{query}`; si no, error 400 "La URL de búsqueda debe empezar con https:// e incluir {query}". `defaultSupplier()` devuelve `s.supplier_search_enabled ? s.supplier_search_name : ''`.
-- [ ] **Paso 4:** frontend: todo `S.p4c_enabled` → `S.supplier_search_enabled`; "Find on Parts4Cells ↗" → `` `Buscar en ${esc(S.supplier_search_name || 'proveedor')} ↗` ``. La pestaña de configuración "Parts4Cells" pasa a "Proveedor", con los 3 campos. Clase CSS `p4c` → `supplier` (y en `app.css`). CSV de reposición: columna `enlace_proveedor`.
-- [ ] **Paso 5:** MCP `parts_reorder_list`: título "Lista de reposición" y descripción sin mencionar Parts4Cells.
-- [ ] **Paso 6:** `grep -rni "parts4cells\|p4c" src public test` debe devolver solo líneas que tú decidiste conservar (idealmente ninguna). `npm test` PASS.
-- [ ] **Paso 7:** commit `feat: proveedor de repuestos configurable, sin proveedor fijo`.
+- [x] **Paso 2:** `npm test`. Esperado: FAIL.
+- [x] **Paso 3:** elimina `p4c_enabled`, `p4c_search_url` y `p4c_account_email` de `DEFAULT_SETTINGS`; deja `FIXED_SETTINGS = []` (o elimínalo junto con sus usos). Valida en `updateSettings`: si `supplier_search_url` no está vacía, debe empezar con `https://` y contener `{query}`; si no, error 400 "La URL de búsqueda debe empezar con https:// e incluir {query}". `defaultSupplier()` devuelve `s.supplier_search_enabled ? s.supplier_search_name : ''`.
+- [x] **Paso 4:** frontend: todo `S.p4c_enabled` → `S.supplier_search_enabled`; "Find on Parts4Cells ↗" → `` `Buscar en ${esc(S.supplier_search_name || 'proveedor')} ↗` ``. La pestaña de configuración "Parts4Cells" pasa a "Proveedor", con los 3 campos. Clase CSS `p4c` → `supplier` (y en `app.css`). CSV de reposición: columna `enlace_proveedor`.
+- [x] **Paso 5:** MCP `parts_reorder_list`: título "Lista de reposición" y descripción sin mencionar Parts4Cells.
+- [x] **Paso 6:** `grep -rni "parts4cells\|p4c" src public test` debe devolver solo líneas que tú decidiste conservar (idealmente ninguna). `npm test` PASS.
+- [x] **Paso 7:** commit `feat: proveedor de repuestos configurable, sin proveedor fijo`.
+
+Verificación de la tarea 4.1: 18 pruebas aprobadas en Node y 18 contra Wrangler local. En Chrome se verificaron la configuración, la descarga del CSV y el formato de $1.000, $15.210 y $1.234.567 en la interfaz y el seguimiento público.
 
 ---
 

@@ -110,11 +110,11 @@ function buildServer(actor) {
     ({ query, low_stock_only }) => S.searchItems({ q: query, low: low_stock_only, limit: 50 }));
   tool('adjust_stock', 'Ajustar stock', 'Suma stock con una cantidad positiva o réstalo con una negativa. Indica el motivo.',
     { item_id: z.number().int(), qty: z.number(), reason: z.string().default('Ajuste') }, WRITE, (a) => S.adjustStock(a, actor));
-  tool('parts_reorder_list', settings.p4c_enabled ? 'Lista de reposición (Parts4Cells)' : 'Lista de reposición',
-    settings.p4c_enabled ? 'Muestra los ítems con stock bajo, las cantidades sugeridas y los enlaces de reposición a Parts4Cells.com.' : 'Muestra los ítems con stock bajo y las cantidades sugeridas.',
+  tool('parts_reorder_list', 'Lista de reposición',
+    'Muestra los ítems con stock bajo, las cantidades sugeridas y los enlaces de búsqueda si el taller los habilitó.',
     {}, READ, () => S.partsOrderList());
   tool('create_purchase_order', 'Crear orden de compra', 'Crea una orden de compra en borrador para un proveedor.',
-    { supplier: z.string().default(S.defaultSupplier()), lines: z.array(z.object({ item_id: z.number().int(), qty: z.number(), unit_cost: z.number().optional() })) },
+    { supplier: z.string().optional(), lines: z.array(z.object({ item_id: z.number().int(), qty: z.number(), unit_cost: z.number().optional() })) },
     WRITE, (a) => S.createPO(a));
 
   // ---- invoices

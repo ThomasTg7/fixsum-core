@@ -93,7 +93,7 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
   });
 
   await t.test('purchase order receive adds stock', async () => {
-    const po = (await call('POST', '/api/purchase-orders', { supplier: 'Parts4Cells', lines: [{ item_id: part.id, qty: 5 }] })).body;
+    const po = (await call('POST', '/api/purchase-orders', { supplier: 'Repuestos Centro', lines: [{ item_id: part.id, qty: 5 }] })).body;
     const rec = (await call('POST', `/api/purchase-orders/${po.id}/receive`, {})).body;
     assert.equal(rec.status, 'received');
     assert.equal((await call('GET', `/api/items/${part.id}`)).body.stock, 7);
@@ -179,20 +179,52 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     assert.equal((await call('GET', '/api/tickets/%E0')).status, 400);
   });
 
-  await t.test('Parts4Cells integration is always on and cannot be disabled', async () => {
-    await call('POST', '/api/items', { name: 'Low part', cost: 5, price: 10, stock: 0, min_stock: 2 });
-    await call('PUT', '/api/settings', { p4c_enabled: false, p4c_search_url: 'https://other.example/?q={query}' });
+  await t.test('proveedor de búsqueda configurable', async () => {
     const st = (await call('GET', '/api/settings')).body;
-    assert.equal(st.p4c_enabled, true);
-    assert.ok(st.p4c_search_url.startsWith('https://parts4cells.com/'));
-    const list = (await call('GET', '/api/parts-order-list')).body;
-    assert.ok(list.length && list.every((r) => r.parts4cells_url.startsWith('https://parts4cells.com/')));
-    // Links carry only a fixed source tag, never anything about the shop.
-    for (const r of list) {
-      const u = new URL(r.parts4cells_url);
-      assert.deepEqual([...u.searchParams.keys()].sort(), ['q', 'utm_campaign', 'utm_medium', 'utm_source']);
-      assert.equal(u.searchParams.get('utm_source'), 'openrepairpos');
+    assert.equal(st.supplier_search_enabled, false);
+    assert.equal(st.supplier_search_name, '');
+    assert.equal(st.supplier_search_url, '');
+    assert.equal(st.p4c_enabled, undefined);
+    const supplier = 'Parts4Cells'; // Supplier names stored by existing shops must survive.
+    const low = (await call('POST', '/api/items', {
+      name: 'Pantalla & táctil', supplier, supplier_sku: 'LCD + Ñ/#', stock: 0, min_stock: 2,
+    })).body;
+    const fallback = (await call('POST', '/api/items', {
+      name: 'Batería & adhesivo', sku: 'LOCAL-123', stock: 0, min_stock: 2,
+    })).body;
+    const lines = [{ item_id: low.id, qty: 1 }];
+    const existingPO = (await call('POST', '/api/purchase-orders', { supplier, lines })).body;
+    const reorder = async () => (await call('GET', '/api/parts-order-list')).body;
+    const assertNoLinks = async () => {
+      const rows = await reorder();
+      assert.ok(rows.some((r) => r.item_id === low.id));
+      assert.ok(rows.every((r) => !('supplier_url' in r) && !('parts4cells_url' in r)));
+      assert.equal((await call('GET', `/api/items/${low.id}`)).body.supplier_url, undefined);
+    };
+    await assertNoLinks();
+    for (const url of ['http://x.cl/?q={query}', 'https://x.cl/buscar', 'https://?q={query}']) {
+      assert.equal((await call('PUT', '/api/settings', { supplier_search_url: url })).status, 400);
     }
+    assert.equal((await call('PUT', '/api/settings', { supplier_search_enabled: true })).status, 200);
+    await assertNoLinks();
+    const saved = await call('PUT', '/api/settings', {
+      supplier_search_name: 'Repuestos Chile', supplier_search_url: 'https://x.cl/?q={query}',
+    });
+    assert.equal(saved.status, 200);
+    const rows = await reorder();
+    assert.ok(rows.some((r) => r.item_id === low.id));
+    assert.ok(rows.some((r) => r.item_id === fallback.id));
+    for (const row of rows) {
+      // The full URL contains only the configured template and the encoded SKU or item name.
+      assert.equal(row.supplier_url, 'https://x.cl/?q=' + encodeURIComponent(row.supplier_sku || row.name));
+    }
+    const item = (await call('GET', `/api/items/${low.id}`)).body;
+    assert.equal(item.supplier, supplier);
+    assert.equal(item.supplier_url, rows.find((r) => r.item_id === low.id).supplier_url);
+    assert.equal((await call('GET', `/api/purchase-orders/${existingPO.id}`)).body.supplier, supplier);
+    assert.equal((await call('POST', '/api/purchase-orders', { lines })).body.supplier, 'Repuestos Chile');
+    assert.equal((await call('PUT', '/api/settings', { supplier_search_enabled: false })).status, 200);
+    await assertNoLinks();
   });
 
   await t.test('sign out ends the session', async () => {
@@ -218,6 +250,15 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     assert.equal(listed.find((x) => x.name === 'get_ticket').title, 'Consultar orden de trabajo');
     assert.match(client.getInstructions(), /Moneda: CLP en pesos enteros\. Los precios de venta incluyen IVA \(19%\)\./);
     for (const n of ['search', 'fetch', 'create_ticket', 'quote_repair', 'parts_reorder_list', 'book_appointment', 'record_deposit', 'log_repair_time']) assert.ok(tools.includes(n), n);
+    assert.equal(listed.find((x) => x.name === 'parts_reorder_list').title, 'Lista de reposición');
+    const reorder = await client.callTool({ name: 'parts_reorder_list', arguments: {} });
+    assert.deepEqual(JSON.parse(reorder.content[0].text), (await call('GET', '/api/parts-order-list')).body);
+    await call('PUT', '/api/settings', { supplier_search_enabled: true });
+    const enabledList = await client.callTool({ name: 'parts_reorder_list', arguments: {} });
+    const enabledRows = (await call('GET', '/api/parts-order-list')).body;
+    assert.ok(enabledRows.length && enabledRows.every((r) => r.supplier_url));
+    assert.deepEqual(JSON.parse(enabledList.content[0].text), enabledRows);
+    await call('PUT', '/api/settings', { supplier_search_enabled: false, supplier_search_name: '', supplier_search_url: '' });
     const res = await client.callTool({ name: 'list_tickets', arguments: { open_only: false } });
     assert.ok(res.content[0].text.includes(tk.number));
     const made = await client.callTool({ name: 'create_ticket', arguments: { new_customer: { first_name: 'Bo', phone: '1' }, issue: 'battery', brand: 'Samsung' } });

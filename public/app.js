@@ -7,7 +7,12 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 let S = {}; // settings
 let ME = null;
-const money = (n) => new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP' }).format(Number(n) || 0);
+const clp = new Intl.NumberFormat('es-CL', {
+  style: 'currency', currency: 'CLP', useGrouping: 'always', minimumFractionDigits: 0, maximumFractionDigits: 0,
+});
+const money = (n) => clp.format(Number(n) || 0);
+const defaultSupplier = () => S.supplier_search_enabled ? S.supplier_search_name : '';
+const supplierLinkLabel = () => `Buscar en ${esc(S.supplier_search_name || 'proveedor')} ↗`;
 const dt = (s) => (s ? new Date(s.includes('T') || s.endsWith('Z') ? s : s.replace(' ', 'T') + 'Z').toLocaleString('es-CL', { dateStyle: 'medium', timeStyle: 'short' }) : '');
 const d = (s) => (s ? new Date(s.length === 10 ? s + 'T12:00' : s.replace(' ', 'T') + (s.includes('T') ? '' : 'Z')).toLocaleDateString('es-CL', { dateStyle: 'medium' }) : '');
 // Local calendar date (YYYY-MM-DD) in the browser's time zone, optionally offset by days.
@@ -153,7 +158,7 @@ function shell() {
       <nav>${NAV.filter((n) => isRole(n[2])).map(([h, l]) => `<a href="${h}">${l}</a>`).join('')}</nav>
       <div class="foot"><div><b>${esc(ME.name)}</b> · ${esc(label('roles', ME.role))}</div>
         <div class="row" style="margin-top:6px"><button class="btn sm" id="clock">${ME.clocked_in ? 'Marcar salida' : 'Marcar entrada'}</button><a href="#" id="logout">Cerrar sesión</a></div>
-        <div style="margin-top:10px"><a href="https://openrepairpos.com" target="_blank" rel="noopener">OpenRepairPOS</a> · Software libre y gratuito${S.p4c_enabled ? '<br>Repuestos de <a href="https://parts4cells.com" target="_blank" rel="noopener">Parts4Cells</a>' : ''}</div></div>
+        <div style="margin-top:10px"><a href="https://openrepairpos.com" target="_blank" rel="noopener">OpenRepairPOS</a> · Software libre y gratuito</div></div>
     </aside><main id="main"></main></div>`;
   drawTimerBadge();
   $('#logout').onclick = act(async () => { await POST('/logout'); ME = null; boot(); });
@@ -201,9 +206,9 @@ async function pageDashboard(el) {
     <div class="card"><h2>Reparaciones abiertas</h2>${ticketTable(x.recent)}<div style="margin-top:8px"><a href="#/tickets">Ver todas las órdenes →</a></div></div>
     <div class="grid">
       <div class="card"><h2>Citas de hoy</h2>${x.today_appointments.length ? x.today_appointments.map((a) => `<div class="note"><b>${esc(a.starts_at.slice(11, 16))}</b> ${esc(a.title)}<div class="small muted">${esc(a.customer_name || '')} ${esc(a.customer_phone || '')}</div></div>`).join('') : '<div class="muted">Sin citas agendadas.</div>'}</div>
-      <div class="card ${x.low_stock.length && S.p4c_enabled && isRole('manager') ? 'p4c' : ''}"><h2>Stock bajo (${x.low_stock.length})</h2>
+      <div class="card ${x.low_stock.length && S.supplier_search_enabled && S.supplier_search_url && isRole('manager') ? 'supplier' : ''}"><h2>Stock bajo (${x.low_stock.length})</h2>
         ${x.low_stock.slice(0, 6).map((i) => `<div class="row" style="justify-content:space-between"><span>${esc(i.name)}</span><span class="pill bad">${i.stock} disponibles</span></div>`).join('') || '<div class="muted">Hay stock suficiente.</div>'}
-        ${x.low_stock.length && S.p4c_enabled && isRole('manager') ? `<div style="margin-top:10px"><a class="btn sm primary" href="#/purchase-orders">Pedir repuestos en Parts4Cells</a></div>` : ''}</div>
+        ${x.low_stock.length && isRole('manager') ? `<div style="margin-top:10px"><a class="btn sm primary" href="#/purchase-orders">Ver lista de reposición</a></div>` : ''}</div>
       <div class="card"><h2>Por estado</h2>${x.by_status.map((s) => `<div class="row" style="justify-content:space-between;margin:4px 0">${statusPill(s.status)}<b>${s.n}</b></div>`).join('') || '<div class="muted">Sin órdenes abiertas.</div>'}</div>
     </div>
   </div>`;
@@ -497,11 +502,11 @@ function editItem(i, done) {
   const m = modal(`<h2>${i ? 'Editar ítem' : 'Nuevo ítem'}</h2><form id="itf"><div class="grid g2">
     ${field('Nombre', inp('name', i?.name, 'required autofocus'))}${field('Tipo', sel('kind', Object.entries(LABELS.kind).filter(([kind]) => kind !== 'labor'), i?.kind || 'part'))}
     ${field('SKU (vacío para asignar automáticamente)', inp('sku', i?.sku))}${field('Código de barras', inp('barcode', i?.barcode))}
-    ${field('Categoría', inp('category', i?.category))}${field('Proveedor', inp('supplier', i?.supplier ?? (S.p4c_enabled ? 'Parts4Cells' : ''), 'list="sup"'))}
+    ${field('Categoría', inp('category', i?.category))}${field('Proveedor', inp('supplier', i?.supplier ?? defaultSupplier()))}
     ${field('SKU del proveedor', inp('supplier_sku', i?.supplier_sku))}${field('Umbral de stock bajo', inp('min_stock', i?.min_stock ?? 2, 'type="number" step="1"'))}
     ${field('Costo (neto)', inp('cost', i?.cost ?? '', 'type="number" step="1"'))}${field('Precio (con IVA)', inp('price', i?.price ?? '', 'type="number" step="1"'))}
     ${i ? '' : field('Stock inicial', inp('stock', 0, 'type="number"'))}<div class="field"><label>&nbsp;</label><label class="check"><input type="checkbox" name="taxable" ${i?.taxable === 0 ? '' : 'checked'}> Afecto a IVA</label></div>
-    </div><datalist id="sup">${S.p4c_enabled ? '<option value="Parts4Cells">' : ''}</datalist><button class="btn primary">Guardar</button></form>`);
+    </div><button class="btn primary">Guardar</button></form>`);
   $('#itf', m).onsubmit = act(async (e) => { const f = form(e.target); const r = i ? await PUT('/items/' + i.id, f) : await POST('/items', f); closeModal(); done(r); });
 }
 const importItems = (reload) => () => {
@@ -537,8 +542,7 @@ async function stockCount() {
 async function pageItem(el, id) {
   const i = await GET('/items/' + id);
   const net = netPrice(i.price, i.taxable, Number(S.tax_rate) || 0);
-  const p4c = S.p4c_enabled && i.kind !== 'service' ? (S.p4c_search_url || '').replace('{query}', encodeURIComponent(i.supplier_sku || i.name)) : '';
-  el.innerHTML = pageTop(esc(i.name), `${p4c ? `<a class="btn" target="_blank" rel="noopener" href="${esc(p4c)}">Buscar en Parts4Cells ↗</a>` : ''}${isRole('manager') ? `<button class="btn" id="adj">Ajustar stock</button><button class="btn" id="ser">Agregar números de serie</button><button class="btn" id="edit">Editar</button><button class="btn danger" id="del">Archivar</button>` : ''}`) + `
+  el.innerHTML = pageTop(esc(i.name), `${i.supplier_url ? `<a class="btn" target="_blank" rel="noopener noreferrer" href="${esc(i.supplier_url)}">${supplierLinkLabel()}</a>` : ''}${isRole('manager') ? `<button class="btn" id="adj">Ajustar stock</button><button class="btn" id="ser">Agregar números de serie</button><button class="btn" id="edit">Editar</button><button class="btn danger" id="del">Archivar</button>` : ''}`) + `
   <div class="grid g4"><div class="card stat"><div class="n">${i.kind === 'service' ? '—' : i.stock}</div><div class="l">En stock (alerta con ${i.min_stock} o menos)</div></div>
     <div class="card stat"><div class="n">${money(i.price)}</div><div class="l">Precio (con IVA)</div></div><div class="card stat"><div class="n">${money(i.cost)}</div><div class="l">Costo (neto)</div></div>
     <div class="card stat"><div class="n">${net ? Math.round(((net - i.cost) / net) * 100) : 0}%</div><div class="l">Margen</div></div></div>
@@ -677,24 +681,25 @@ async function pageInvoice(el, id) {
   };
 }
 
-// ------------------------------------------------------------------ purchase orders + Parts4Cells
+// ------------------------------------------------------------------ purchase orders
 async function pagePOs(el) {
   const [pos, reorder] = await Promise.all([GET('/purchase-orders'), GET('/parts-order-list')]);
+  const hasSupplierLinks = reorder.some((r) => r.supplier_url);
   el.innerHTML = pageTop('Órdenes de compra', '<button class="btn primary" id="new">+ Nueva orden de compra</button>') + `
-  ${reorder.length || S.p4c_enabled ? `<div class="card ${S.p4c_enabled ? 'p4c' : ''}" style="margin-bottom:14px"><div class="row" style="justify-content:space-between"><div><h2 style="margin:0">${S.p4c_enabled ? 'Pedir repuestos en Parts4Cells' : 'Reponer repuestos con stock bajo'}</h2><div class="small muted">Ítems en el umbral de stock bajo o por debajo: ${reorder.length}.${S.p4c_enabled ? ' Repuestos de celular al por mayor con envío desde Houston, Texas.' : ''}</div></div>
+  ${reorder.length ? `<div class="card ${hasSupplierLinks ? 'supplier' : ''}" style="margin-bottom:14px"><div class="row" style="justify-content:space-between"><div><h2 style="margin:0">Lista de reposición</h2><div class="small muted">Ítems en el umbral de stock bajo o por debajo: ${reorder.length}.</div></div>
     ${reorder.length ? '<div class="row"><button class="btn" id="csv">Descargar lista de reposición</button><button class="btn primary" id="mkpo">Crear OC para todos</button></div>' : ''}</div>
-    ${reorder.length ? `<table style="margin-top:10px"><tr><th>Ítem</th><th class="right">Stock</th><th class="right">Cantidad sugerida</th><th></th></tr>${reorder.map((r) => `<tr><td>${esc(r.name)}<div class="small muted mono">${esc(r.supplier_sku || r.sku)}</div></td><td class="right">${r.stock} / ${r.min_stock}</td><td class="right"><b>${r.suggested_qty}</b></td><td class="right">${r.parts4cells_url ? `<a class="btn sm" target="_blank" rel="noopener" href="${esc(r.parts4cells_url)}">Buscar en Parts4Cells ↗</a>` : esc(r.supplier || '')}</td></tr>`).join('')}</table>` : ''}</div>` : ''}
+    ${reorder.length ? `<table style="margin-top:10px"><tr><th>Ítem</th><th class="right">Stock</th><th class="right">Cantidad sugerida</th><th></th></tr>${reorder.map((r) => `<tr><td>${esc(r.name)}<div class="small muted mono">${esc(r.supplier_sku || r.sku)}</div></td><td class="right">${r.stock} / ${r.min_stock}</td><td class="right"><b>${r.suggested_qty}</b></td><td class="right">${r.supplier_url ? `<a class="btn sm" target="_blank" rel="noopener noreferrer" href="${esc(r.supplier_url)}">${supplierLinkLabel()}</a>` : esc(r.supplier || '')}</td></tr>`).join('')}</table>` : ''}</div>` : ''}
   <div class="card">${pos.length ? `<table><tr><th>OC</th><th>Proveedor</th><th>Estado</th><th>Fecha de creación</th><th class="right">Líneas</th><th class="right">Total</th></tr>${pos.map((p) => `<tr class="click" data-href="#/purchase-orders/${p.id}"><td class="mono">${esc(p.number)}</td><td>${esc(p.supplier)}</td><td>${statusPill(p.status, 'po')}</td><td>${d(p.created_at)}</td><td class="right">${p.line_count}</td><td class="right">${money(p.total)}</td></tr>`).join('')}</table>` : '<div class="empty">Aún no hay órdenes de compra.</div>'}</div>`;
   bindRows(el);
   if ($('#csv')) $('#csv').onclick = () => {
-    const csv = [`name,sku,supplier_sku,in_stock,order_qty${S.p4c_enabled ? ',parts4cells_link' : ''}`, ...reorder.map((r) => [r.name, r.sku, r.supplier_sku, r.stock, r.suggested_qty, ...(S.p4c_enabled ? [r.parts4cells_url] : [])].map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(','))].join('\n');
-    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = `${S.p4c_enabled ? 'parts4cells-' : ''}order-${today()}.csv`; a.click();
+    const csv = [`name,sku,supplier_sku,in_stock,order_qty${hasSupplierLinks ? ',enlace_proveedor' : ''}`, ...reorder.map((r) => [r.name, r.sku, r.supplier_sku, r.stock, r.suggested_qty, ...(hasSupplierLinks ? [r.supplier_url] : [])].map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(','))].join('\n');
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = `reposicion-${today()}.csv`; a.click();
   };
-  if ($('#mkpo')) $('#mkpo').onclick = act(async () => { const po = await POST('/purchase-orders', { supplier: S.p4c_enabled ? 'Parts4Cells' : '', lines: reorder.map((r) => ({ item_id: r.item_id, qty: r.suggested_qty })) }); location.hash = '#/purchase-orders/' + po.id; });
+  if ($('#mkpo')) $('#mkpo').onclick = act(async () => { const po = await POST('/purchase-orders', { lines: reorder.map((r) => ({ item_id: r.item_id, qty: r.suggested_qty })) }); location.hash = '#/purchase-orders/' + po.id; });
   $('#new').onclick = async () => {
     const lines = [];
     const all = (await GET('/items')).filter((i) => i.kind !== 'service');
-    const m = modal(`<h2>Nueva orden de compra</h2>${field('Proveedor', inp('supplier', S.p4c_enabled ? 'Parts4Cells' : '', 'id="sup" list="sup2" placeholder="Nombre del proveedor"'))}<datalist id="sup2">${S.p4c_enabled ? '<option value="Parts4Cells">' : ''}</datalist>
+    const m = modal(`<h2>Nueva orden de compra</h2>${field('Proveedor', inp('supplier', defaultSupplier(), 'id="sup" placeholder="Nombre del proveedor"'))}
       <div class="row"><input class="grow" id="iq" placeholder="Busca repuestos para agregar…"></div><div id="ir"></div><div class="hr"></div><div id="ls"></div>
       <div class="row" style="margin-top:8px"><button class="btn primary" id="save">Crear orden de compra</button></div>`, { wide: true });
     const draw = () => {
@@ -767,12 +772,12 @@ async function pageReports(el) {
     ${r.by_technician.map((x) => `<tr><td>${esc(x.tech)}</td><td class="right">${x.closed}</td><td class="right">${x.hours}</td><td class="right">${money(x.revenue)}</td><td class="right">${money(x.profit)}</td><td class="right">${x.hours ? money(x.revenue / x.hours) : '—'}</td><td class="right">${x.commission_rate ? `<b>${money(x.commission)}</b> <span class="small muted">(${x.commission_rate}% sobre ${esc(label('commission', x.commission_basis))})</span>` : '<span class="muted small">Sin tasa</span>'}</td></tr>`).join('')}</table></div>` : '<div class="muted">—</div>'}
     <p class="small muted" style="margin-bottom:0">Define las tasas en Configuración → Usuarios y la base de la comisión en Configuración → Órdenes de trabajo.</p></div>`;
   $('#rf').onsubmit = (e) => { e.preventDefault(); location.hash = '#/reports?' + new URLSearchParams(form(e.target)); };
-  $('#csv').onclick = () => { const q2 = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`; const csv = ['day,invoices,revenue', ...r.daily.map((x) => `${x.day},${x.invoices},${Number(x.revenue).toFixed(2)}`), '', 'repair_type,jobs,revenue,parts_cost,profit,margin_pct', ...r.by_repair_type.map((x) => [x.repair_type, x.jobs, x.revenue, x.cost, x.profit, x.margin_pct].map(q2).join(',')), '', 'technician,closed,hours,revenue,profit,commission', ...r.by_technician.map((x) => [x.tech, x.closed, x.hours, x.revenue, x.profit, x.commission].map(q2).join(','))].join('\n'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = `sales-${r.from}-${r.to}.csv`; a.click(); };
+  $('#csv').onclick = () => { const q2 = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`; const csv = ['day,invoices,revenue', ...r.daily.map((x) => `${x.day},${x.invoices},${x.revenue}`), '', 'repair_type,jobs,revenue,parts_cost,profit,margin_pct', ...r.by_repair_type.map((x) => [x.repair_type, x.jobs, x.revenue, x.cost, x.profit, x.margin_pct].map(q2).join(',')), '', 'technician,closed,hours,revenue,profit,commission', ...r.by_technician.map((x) => [x.tech, x.closed, x.hours, x.revenue, x.profit, x.commission].map(q2).join(','))].join('\n'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = `sales-${r.from}-${r.to}.csv`; a.click(); };
 }
 
 // ------------------------------------------------------------------ settings
 async function pageSettings(el, tab = 'store') {
-  const tabs = [['store', 'Taller'], ['tickets', 'Órdenes de trabajo'], ['users', 'Usuarios'], ['ai', 'IA y API'], ['integrations', 'Webhooks'], ['parts', 'Parts4Cells']];
+  const tabs = [['store', 'Taller'], ['tickets', 'Órdenes de trabajo'], ['users', 'Usuarios'], ['ai', 'IA y API'], ['integrations', 'Webhooks'], ['parts', 'Proveedor']];
   el.innerHTML = pageTop('Configuración') + `<div class="tabs">${tabs.map(([k, l]) => `<a href="#/settings/${k}" class="${k === tab ? 'on' : ''}">${l}</a>`).join('')}</div><div id="tab"></div>`;
   const t = $('#tab');
   const saveForm = (f, fields) => act(async (e) => { const v = form(e.target); const patch = {}; for (const k of fields) patch[k] = v[k]; S = await PUT('/settings', patch); refreshLogo(); toast('Guardado'); });
@@ -813,7 +818,7 @@ async function pageSettings(el, tab = 'store') {
       <div class="card"><div class="row" style="justify-content:space-between"><h2>Llaves de API</h2><button class="btn primary" id="nk">+ Crear llave</button></div><div id="newkey"></div>
       ${keys.length ? `<table><tr><th>Nombre</th><th>Llave</th><th>Último uso</th><th></th></tr>${keys.map((k) => `<tr><td>${esc(k.name)}</td><td class="mono">${esc(k.prefix)}…</td><td>${k.last_used_at ? dt(k.last_used_at) : 'Nunca'}</td><td class="right"><button class="btn sm danger" data-k="${k.id}">Revocar</button></td></tr>`).join('')}</table>` : '<div class="muted">Aún no hay llaves.</div>'}
       <p class="small muted">Las mismas llaves funcionan con la API REST. Usa <span class="mono">Authorization: Bearer orp_…</span> en cualquier ruta <span class="mono">/api/…</span>.</p></div></div>`;
-    $('#nk').onclick = act(async () => { const name = prompt('Nombre de la llave (p. ej. "Claude", "ChatGPT", "Zapier")', 'Claude'); if (!name) return; const k = await POST('/api-keys', { name }); await pageSettings(el, 'ai'); $('#newkey').innerHTML = `<div class="card p4c" style="margin:10px 0"><b>Copia la llave ahora. Se muestra una sola vez.</b><div class="code" style="margin-top:6px">URL de MCP: ${esc(base)}/mcp/${esc(k.key)}\nLlave: ${esc(k.key)}</div><p class="small muted" style="margin:6px 0">Si tu asistente admite el encabezado Authorization: Bearer …, úsalo. La URL puede quedar en los registros.</p><button class="btn sm" id="cp">Copiar URL de MCP</button></div>`; $('#cp').onclick = () => navigator.clipboard.writeText(`${base}/mcp/${k.key}`).then(() => toast('Enlace copiado')); });
+    $('#nk').onclick = act(async () => { const name = prompt('Nombre de la llave (p. ej. "Claude", "ChatGPT", "Zapier")', 'Claude'); if (!name) return; const k = await POST('/api-keys', { name }); await pageSettings(el, 'ai'); $('#newkey').innerHTML = `<div class="card api-key" style="margin:10px 0"><b>Copia la llave ahora. Se muestra una sola vez.</b><div class="code" style="margin-top:6px">URL de MCP: ${esc(base)}/mcp/${esc(k.key)}\nLlave: ${esc(k.key)}</div><p class="small muted" style="margin:6px 0">Si tu asistente admite el encabezado Authorization: Bearer …, úsalo. La URL puede quedar en los registros.</p><button class="btn sm" id="cp">Copiar URL de MCP</button></div>`; $('#cp').onclick = () => navigator.clipboard.writeText(`${base}/mcp/${k.key}`).then(() => toast('Enlace copiado')); });
     $$('[data-k]', t).forEach((b) => (b.onclick = act(async () => { if (!confirm('¿Revocar esta llave? Los asistentes que la usan perderán el acceso.')) return; await DEL('/api-keys/' + b.dataset.k); pageSettings(el, 'ai'); })));
   }
   if (tab === 'integrations') {
@@ -844,11 +849,13 @@ async function pageSettings(el, tab = 'store') {
     draw();
   }
   if (tab === 'parts') {
-    t.innerHTML = `<form class="card p4c" id="sf"><h2>Parts4Cells</h2><p>OpenRepairPOS incluye enlaces de reposición a Parts4Cells, un proveedor mayorista de repuestos de celulares y tablets de Houston, Texas. Los ítems con stock bajo muestran un enlace de búsqueda y las órdenes de compra sugieren Parts4Cells. Para usar otro proveedor, escribe su nombre en la orden de compra o en la ficha del ítem.</p>
-      ${field('Correo de tu cuenta de Parts4Cells (opcional, para tu referencia)', inp('p4c_account_email', S.p4c_account_email, 'type="email"'))}
-      <div class="row"><button class="btn primary">Guardar</button><a class="btn" href="https://parts4cells.com" target="_blank" rel="noopener">Abrir Parts4Cells ↗</a></div>
-      <p class="small muted">Guarda el SKU de Parts4Cells en el campo «SKU del proveedor» para encontrar el repuesto exacto. Los enlaces usan la etiqueta utm_source=openrepairpos para indicar el origen de la visita, sin identificar a tu taller.</p></form>`;
-    $('#sf').onsubmit = saveForm($('#sf'), ['p4c_account_email']);
+    t.innerHTML = `<form class="card" id="sf"><h2>Búsqueda de repuestos</h2>
+      <label class="check"><input type="checkbox" name="supplier_search_enabled" ${S.supplier_search_enabled ? 'checked' : ''}> Habilitar búsqueda de repuestos</label>
+      <div class="field"><label for="supplier-name">Nombre del proveedor</label>${inp('supplier_search_name', S.supplier_search_name, 'id="supplier-name"')}</div>
+      <div class="field"><label for="supplier-url">URL de búsqueda</label>${inp('supplier_search_url', S.supplier_search_url, 'id="supplier-url" type="url" aria-describedby="supplier-url-help" placeholder="https://proveedor.example/buscar?q={query}"')}</div>
+      <p class="small muted" id="supplier-url-help">Incluye {query} donde va la búsqueda. Se reemplaza por el SKU del proveedor o, si está vacío, por el nombre del ítem.</p>
+      <button class="btn primary">Guardar</button></form>`;
+    $('#sf').onsubmit = saveForm($('#sf'), ['supplier_search_enabled', 'supplier_search_name', 'supplier_search_url']);
   }
 
 }
