@@ -114,6 +114,8 @@ The staff interface, printable documents and public repair tracking page use Chi
 - Managers can record, edit and delete expenses in Gastos. The monthly view shows net, IVA, total and creditable IVA amounts, and exports the month's records as CSV.
 - Expense records include the document type, supplier, amounts in CLP and whether IVA credit and deductibility apply. Invoices show an IVA preview and allow a manual IVA amount. The REST API supports date, category and text filters.
 - In Gastos → Honorarios, managers can record fees with a live preview of withholding and net payment, review monthly totals and export CSV. Each record stores its withholding rate, so changes to the default apply to new records.
+- In Gastos → Sueldos, administrators can record the total employer cost directly or estimate it from taxable salary, non-taxable amounts and employer contributions. Advanced records store the rates and contribution breakdown. Administrators enter any withheld impuesto único by hand. The screen tracks employer costs and does not issue payslips.
+- Administrators can edit the default withholding rate and payroll parameters in Configuración → Tributario.
 
 ### Reports
 - Gross and net sales revenue, gross profit, IVA collected, cost of goods, outstanding balances, deposits held, and inventory value. Repair profitability and technician commissions use revenue excluding IVA.

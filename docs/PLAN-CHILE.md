@@ -578,7 +578,7 @@ employer_cost = gross + non_taxable + total_aportes
 - Produce, en `src/finance.js`: `listPayroll({ period })`, `savePayroll(data, actor, id?)`, `deletePayroll(id, actor)` y `previewPayroll(data) -> breakdown`. Modo `simple`: exige `employer_cost > 0` y no calcula nada. Modo `avanzado`: exige `gross_salary > 0` y `contract_type ∈ ['indefinido', 'plazo_fijo']`, calcula con los `payroll_rates` vigentes y guarda el resultado completo en `breakdown` (JSON, con `rates` incluido) y en `employer_cost`. `impuesto_unico` (retenido al trabajador, va al F29) se ingresa a mano en ambos modos. `period` con formato `YYYY-MM`.
 - Rutas (rol `admin`): `GET /payroll?period=`, `POST /payroll`, `PUT/DELETE /payroll/:id`, `POST /payroll/preview`.
 
-- [ ] **Paso 1: tests que fallan** (`test('chile: sueldos', ...)`):
+- [x] **Paso 1: tests que fallan** (`test('chile: sueldos', ...)`):
 ```js
 const { payrollEmployerCost } = require('../src/chile');
 const rates = { uf_value: 40000, tope_imponible_uf: 90, tope_cesantia_uf: 135.2, cesantia_indefinido: 2.4, cesantia_plazo_fijo: 3, sis: 0, aporte_empleador_pension: 3.5, mutual_basica: 0.93, mutual_adicional: 0 };
@@ -596,10 +596,12 @@ const s2 = (await call('POST', '/api/payroll', { period: '2026-10', employee_nam
 assert.ok(s2.employer_cost > 1000000);
 assert.equal((await call('POST', '/api/payroll', { period: '2026-13', employee_name: 'Y', mode: 'simple', employer_cost: 1 })).status, 400);
 ```
-- [ ] **Paso 2:** `npm test`. FAIL.
-- [ ] **Paso 3:** implementa. En la pestaña Sueldos: selector de modo; en avanzado, una vista previa en vivo (`POST /payroll/preview`) con cada aporte y el aviso "Valores referenciales: confírmalos con tu contador". El modo avanzado **no** genera liquidaciones (descuentos AFP o salud del trabajador): dilo en una nota bajo el formulario.
-- [ ] **Paso 4:** Configuración → nueva pestaña "Tributario" (admin) con la retención de honorarios y los `payroll_rates`, y la nota "Valores revisados el 2026-11-17". La Tarea 8.3 agrega a esta pestaña régimen, PPM, IDPC y remanente inicial.
-- [ ] **Paso 5:** `npm test` PASS. Commit `feat: sueldos (costo total y cálculo de aportes del empleador)`.
+- [x] **Paso 2:** `npm test`. FAIL.
+- [x] **Paso 3:** implementa. En la pestaña Sueldos: selector de modo; en avanzado, una vista previa en vivo (`POST /payroll/preview`) con cada aporte y el aviso "Valores referenciales: confírmalos con tu contador". El modo avanzado **no** genera liquidaciones (descuentos AFP o salud del trabajador): dilo en una nota bajo el formulario.
+- [x] **Paso 4:** Configuración → nueva pestaña "Tributario" (admin) con la retención de honorarios y los `payroll_rates`, y la nota "Valores revisados el 2026-11-17". La Tarea 8.3 agrega a esta pestaña régimen, PPM, IDPC y remanente inicial.
+- [x] **Paso 5:** `npm test` PASS. Commit `feat: sueldos (costo total y cálculo de aportes del empleador)`.
+
+Verificación de la fase 7: 24 pruebas aprobadas en Node y 24 contra Wrangler local. En Chrome se comprobaron la vista previa y el CSV de honorarios, ambos modos de sueldos, el desglose por contrato, la configuración tributaria y el acceso por rol. Cambiar las tasas conserva las retenciones y los desgloses guardados.
 
 ---
 

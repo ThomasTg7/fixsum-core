@@ -120,6 +120,11 @@ add('GET', '/honorarios', 'manager', (c) => F.listHonorarios(c.query));
 add('POST', '/honorarios', 'manager', (c) => F.saveHonorario(c.body, c.user));
 add('PUT', '/honorarios/:id', 'manager', (c) => F.saveHonorario(c.body, c.user, c.id));
 add('DELETE', '/honorarios/:id', 'manager', (c) => F.deleteHonorario(c.id, c.user));
+add('GET', '/payroll', 'admin', (c) => F.listPayroll(c.query));
+add('POST', '/payroll', 'admin', (c) => F.savePayroll(c.body, c.user));
+add('PUT', '/payroll/:id', 'admin', (c) => F.savePayroll(c.body, c.user, c.id));
+add('DELETE', '/payroll/:id', 'admin', (c) => F.deletePayroll(c.id, c.user));
+add('POST', '/payroll/preview', 'admin', (c) => F.previewPayroll(c.body));
 
 // ------------------------------------------------------------------ dispatcher
 const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data ?? { ok: true }), { status, headers: { 'Content-Type': 'application/json', ...headers } });

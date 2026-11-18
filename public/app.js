@@ -837,9 +837,10 @@ async function pageReports(el) {
 
 // ------------------------------------------------------------------ settings
 async function pageSettings(el, tab = 'store') {
-  const tabs = [['store', 'Taller'], ['tickets', 'Órdenes de trabajo'], ['users', 'Usuarios'], ['ai', 'IA y API'], ['integrations', 'Webhooks'], ['parts', 'Proveedor']];
+  const tabs = [['store', 'Taller'], ['tickets', 'Órdenes de trabajo'], ['users', 'Usuarios'], ['ai', 'IA y API'], ['integrations', 'Webhooks'], ['parts', 'Proveedor'], ['tax', 'Tributario']];
   el.innerHTML = pageTop('Configuración') + `<div class="tabs">${tabs.map(([k, l]) => `<a href="#/settings/${k}" class="${k === tab ? 'on' : ''}">${l}</a>`).join('')}</div><div id="tab"></div>`;
   const t = $('#tab');
+  if (tab === 'tax') return pageTaxSettings(t);
   const saveForm = (f, fields) => act(async (e) => { const v = form(e.target); const patch = {}; for (const k of fields) patch[k] = v[k]; S = await PUT('/settings', patch); refreshLogo(); toast('Guardado'); });
   if (tab === 'store') {
     t.innerHTML = `<form class="card" id="sf"><div class="grid g2">${field('Nombre del taller', inp('store_name', S.store_name))}${field('Razón social', inp('store_legal_name', S.store_legal_name))}${field('RUT', inp('store_rut', formatRut(S.store_rut), 'placeholder="12.345.678-5"'))}${field('Giro', inp('store_giro', S.store_giro))}${field('Teléfono', inp('store_phone', S.store_phone, 'type="tel" placeholder="+56 9 1234 5678"'))}${field('Correo electrónico', inp('store_email', S.store_email))}${field('Dirección', inp('store_address', S.store_address))}${field('Horario', inp('store_hours', S.store_hours))}${field('IVA (%)', inp('tax_rate', S.tax_rate, 'type="number" step="0.001" min="0"'))}${field('Zona horaria (para el panel y los reportes)', inp('timezone', S.timezone, 'list="tzs" placeholder="America/Santiago"') + `<datalist id="tzs">${(Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : []).map((z) => `<option value="${z}">`).join('')}</datalist>`)}${field('URL pública (para enlaces de seguimiento)', inp('public_url', S.public_url, 'placeholder="https://servicio.mitaller.cl"'))}</div>

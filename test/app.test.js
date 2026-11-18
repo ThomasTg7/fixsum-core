@@ -580,3 +580,58 @@ test('chile: honorarios', async () => {
     await call('PUT', '/api/settings', { honorarios_retention_rate: 15.25 });
   }
 });
+
+test('chile: sueldos', async () => {
+  const { payrollEmployerCost } = require('../src/chile');
+  const rates = { uf_value: 40000, tope_imponible_uf: 90, tope_cesantia_uf: 135.2, cesantia_indefinido: 2.4,
+    cesantia_plazo_fijo: 3, sis: 0, aporte_empleador_pension: 3.5, mutual_basica: 0.93, mutual_adicional: 0 };
+  let p = payrollEmployerCost({ gross_salary: 1000000, non_taxable: 50000, contract_type: 'indefinido' }, rates);
+  assert.deepEqual([p.cesantia_empleador, p.aporte_empleador, p.mutual, p.employer_cost], [24000, 35000, 9300, 1118300]);
+  p = payrollEmployerCost({ gross_salary: 5000000, contract_type: 'indefinido' }, rates);
+  assert.deepEqual([p.base_afp, p.cesantia_empleador, p.aporte_empleador, p.mutual, p.employer_cost], [3600000, 120000, 126000, 33480, 5279480]);
+  p = payrollEmployerCost({ gross_salary: 1000000, contract_type: 'plazo_fijo' }, rates);
+  assert.equal(p.cesantia_empleador, 30000);
+
+  assert.equal((await call('POST', '/api/login', { email: 'o@x.com', password: 'password123' })).status, 200);
+  const start = { period: '2026-10', employee_name: 'Ana', mode: 'simple' };
+  const simple = await call('POST', '/api/payroll', { ...start, employer_cost: 900000, impuesto_unico: 3000 });
+  assert.equal(simple.status, 200);
+  assert.deepEqual([simple.body.employer_cost, simple.body.impuesto_unico, simple.body.breakdown], [900000, 3000, {}]);
+  assert.equal((await call('POST', '/api/payroll', start)).status, 400);
+  assert.equal((await call('POST', '/api/payroll', { ...start, period: '2026-13', employer_cost: 1 })).status, 400);
+
+  const data = { ...start, mode: 'avanzado', gross_salary: 1000000, non_taxable: 50000,
+    employee_rut: '12.345.678-5', contract_type: 'indefinido', impuesto_unico: 2000 };
+  const preview = await call('POST', '/api/payroll/preview', data);
+  assert.equal(preview.status, 200);
+  const advanced = await call('POST', '/api/payroll', { ...data, employer_cost: 1, breakdown: { injected: true } });
+  assert.equal(advanced.status, 200);
+  const saved = advanced.body;
+  assert.deepEqual(saved.breakdown, preview.body);
+  assert.deepEqual([saved.employer_cost, saved.impuesto_unico, saved.employee_rut], [1118300, 2000, '12345678-5']);
+  assert.equal(saved.breakdown.rates.sis, 0);
+  assert.equal((await call('POST', '/api/payroll', { ...data, contract_type: 'externo' })).status, 400);
+  assert.equal((await call('PUT', '/api/settings', { payroll_rates: { sis: -1 } })).status, 400);
+  assert.equal((await call('PUT', '/api/settings', { payroll_rates: { sis: '1' } })).status, 400);
+  const changed = await call('PUT', '/api/settings', { payroll_rates: { sis: 1 } });
+  assert.equal(changed.status, 200);
+  assert.equal(changed.body.payroll_rates.uf_value, 40845);
+  try {
+    const list = await call('GET', '/api/payroll?period=2026-10');
+    assert.deepEqual(list.body.find((row) => row.id === saved.id).breakdown, saved.breakdown);
+    assert.deepEqual((await call('GET', '/api/payroll?period=2026-11')).body, []);
+    const edit = await call('PUT', `/api/payroll/${saved.id}`, { notes: 'Editado', id: simple.body.id });
+    assert.equal(edit.body.id, saved.id);
+    assert.deepEqual(edit.body.breakdown, saved.breakdown);
+    assert.equal((await call('POST', '/api/payroll/preview', data)).body.sis, 10000);
+  } finally {
+    await call('PUT', '/api/settings', { payroll_rates: { sis: 0 } });
+  }
+  const key = (await call('POST', '/api/api-keys', { name: 'Permisos sueldos' })).body.key;
+  const manager = { cookie: '', authorization: `Bearer ${key}` };
+  assert.equal((await call('GET', '/api/honorarios', null, manager)).status, 200);
+  assert.equal((await call('GET', '/api/payroll', null, manager)).status, 403);
+  assert.equal((await call('POST', '/api/payroll/preview', data, manager)).status, 403);
+  assert.deepEqual((await call('DELETE', `/api/payroll/${simple.body.id}`)).body, { ok: true });
+  assert.equal((await call('DELETE', `/api/payroll/${simple.body.id}`)).status, 404);
+});

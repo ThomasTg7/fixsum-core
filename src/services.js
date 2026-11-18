@@ -94,6 +94,17 @@ const DEFAULT_SETTINGS = {
   timezone: 'America/Santiago',
   tax_rate: 19,
   honorarios_retention_rate: 15.25,
+  payroll_rates: {
+    uf_value: 40845,
+    tope_imponible_uf: 90,
+    tope_cesantia_uf: 135.2,
+    cesantia_indefinido: 2.4,
+    cesantia_plazo_fijo: 3,
+    aporte_empleador_pension: 3.5,
+    sis: 0,
+    mutual_basica: 0.93,
+    mutual_adicional: 0,
+  },
   ticket_prefix: 'OT-',
   invoice_prefix: 'V-',
   po_prefix: 'OC-',
@@ -140,6 +151,13 @@ function updateSettings(patch) {
       (!Number.isFinite(patch.honorarios_retention_rate) || patch.honorarios_retention_rate < 0)) {
     throw new AppError('La tasa de retención de honorarios debe ser un número de cero o más');
   }
+  if ('payroll_rates' in patch) {
+    const rates = patch.payroll_rates;
+    if (!rates || typeof rates !== 'object' || Array.isArray(rates) ||
+        Object.entries(rates).some(([key, value]) => !Object.hasOwn(DEFAULT_SETTINGS.payroll_rates, key) || !Number.isFinite(value) || value < 0)) {
+      throw new AppError('Ingresa valores numéricos de cero o más para las tasas de sueldos');
+    }
+  }
   if ('store_rut' in patch) patch.store_rut = optionalRut(patch.store_rut);
   for (const key of ['store_legal_name', 'store_giro']) {
     if (key in patch) patch[key] = String(patch[key] ?? '').trim();
@@ -165,6 +183,7 @@ function updateSettings(patch) {
     patch[k] = [...new Set(patch[k].map((x) => String(x).trim()).filter(Boolean))];
   }
   const cur = getSettings();
+  if ('payroll_rates' in patch) patch.payroll_rates = { ...cur.payroll_rates, ...patch.payroll_rates };
   const statuses = patch.ticket_statuses || cur.ticket_statuses;
   if (!statuses.length) throw new AppError('Agrega al menos un estado de orden de trabajo');
   for (const k of ['closed_statuses', 'notify_statuses']) {

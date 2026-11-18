@@ -41,11 +41,13 @@ async function pageGastos(el) {
   const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(query.get('month')) ? query.get('month') : today().slice(0, 7);
   const tabs = { gastos: 'Gastos', honorarios: 'Honorarios', sueldos: 'Sueldos' };
   const tab = Object.hasOwn(tabs, query.get('tab')) ? query.get('tab') : 'gastos';
+  if (!isRole('admin')) delete tabs.sueldos;
   const nav = `<nav class="tabs" aria-label="Finanzas">${Object.entries(tabs).map(([key, title]) => `
     <a href="${esc(gastosUrl(key, month))}" ${key === tab ? 'class="on" aria-current="page"' : ''}>${title}</a>`).join('')}</nav>`;
   if (tab === 'honorarios') return pageHonorarios(el, month, nav, hash);
-  if (tab !== 'gastos') {
-    el.innerHTML = pageTop('Gastos') + nav + `<div class="card empty">${tabs[tab]} estará disponible más adelante.</div>`;
+  if (tab === 'sueldos') {
+    if (isRole('admin')) return pagePayroll(el, month, nav, hash);
+    el.innerHTML = pageTop('Sin acceso') + nav + '<div class="card empty">Esta pestaña requiere el rol Administrador.</div>';
     return;
   }
 
@@ -247,5 +249,163 @@ function editHonorario(h, month, reload) {
     closeModal();
     toast('Honorario guardado');
     await reload();
+  });
+}
+
+const PAYROLL_MODES = { simple: 'Simple', avanzado: 'Avanzado' };
+const PAYROLL_CONTRACTS = { indefinido: 'Indefinido', plazo_fijo: 'Plazo fijo' };
+const PAYROLL_FIELDS = {
+  uf_value: 'Valor de la UF (CLP)',
+  tope_imponible_uf: 'Tope imponible AFP (UF)',
+  tope_cesantia_uf: 'Tope de cesantía (UF)',
+  cesantia_indefinido: 'Cesantía, contrato indefinido (%)',
+  cesantia_plazo_fijo: 'Cesantía, contrato a plazo fijo (%)',
+  aporte_empleador_pension: 'Aporte del empleador a pensión (%)',
+  sis: 'Seguro de invalidez y sobrevivencia, SIS (%)',
+  mutual_basica: 'Mutual, tasa básica (%)',
+  mutual_adicional: 'Mutual, tasa adicional (%)',
+};
+
+async function pagePayroll(el, month, nav, hash) {
+  const rows = await GET('/payroll?' + new URLSearchParams({ period: month }));
+  if (location.hash !== hash) return;
+  const totalCost = rows.reduce((sum, row) => sum + row.employer_cost, 0);
+  const totalTax = rows.reduce((sum, row) => sum + row.impuesto_unico, 0);
+  el.innerHTML = pageTop('Gastos', '<button class="btn primary" id="new-payroll">+ Registrar sueldo</button>') + nav + `<div class="card">
+    ${financeMonthInput(month)}
+    ${rows.length ? `<div class="table-wrap"><table>
+      <thead><tr><th>Trabajador</th><th>Modo</th><th class="right">Imponible</th><th class="right">Costo empresa</th><th class="right">Impuesto único</th><th>Acciones</th></tr></thead>
+      <tbody>${rows.map((row) => `<tr><td>${esc(row.employee_name)}${row.employee_rut ? `<div class="small muted">${esc(formatRut(row.employee_rut))}</div>` : ''}</td>
+        <td>${esc(PAYROLL_MODES[row.mode])}</td><td class="right">${row.mode === 'avanzado' ? money(row.gross_salary) : '—'}</td>
+        <td class="right">${money(row.employer_cost)}</td><td class="right">${money(row.impuesto_unico)}</td>
+        <td><div class="row"><button class="btn sm" data-edit-payroll="${row.id}">Editar</button>
+        <button class="btn sm danger" data-delete-payroll="${row.id}">Eliminar</button></div></td></tr>`).join('')}</tbody>
+      <tfoot><tr><th colspan="3" scope="row">Totales del mes</th><td class="right">${money(totalCost)}</td><td class="right">${money(totalTax)}</td><td></td></tr></tfoot>
+    </table></div>` : '<div class="empty">Aún no hay sueldos este mes.</div>'}
+  </div>`;
+  const reload = () => pageGastos(el);
+  bindFinanceMonth(el, 'sueldos');
+  $('#new-payroll', el).onclick = () => editPayroll(null, month, reload);
+  $$('[data-edit-payroll]', el).forEach((b) => {
+    b.onclick = () => editPayroll(rows.find((p) => p.id === Number(b.dataset.editPayroll)), month, reload);
+  });
+  $$('[data-delete-payroll]', el).forEach((b) => {
+    b.onclick = act(async () => {
+      if (!confirm('¿Eliminar este registro de sueldo?')) return;
+      await DEL('/payroll/' + b.dataset.deletePayroll);
+      toast('Registro eliminado');
+      await reload();
+    });
+  });
+}
+
+function editPayroll(row, month, reload) {
+  const m = modal(`<h2>${row ? 'Editar sueldo' : 'Registrar sueldo'}</h2><form id="payroll-form">
+    <div class="grid g2">
+      ${financeField('Mes', inp('period', row?.period ?? month, 'type="month" required'))}
+      ${financeField('Modo', sel('mode', Object.entries(PAYROLL_MODES), row?.mode ?? 'simple'))}
+      ${financeField('Nombre del trabajador', inp('employee_name', row?.employee_name, 'required autofocus'))}
+      ${financeField('RUT del trabajador', inp('employee_rut', formatRut(row?.employee_rut), 'placeholder="12.345.678-5"'))}
+    </div>
+    <fieldset id="payroll-simple" hidden disabled><legend>Modo simple</legend>
+      ${financeField('Costo empresa', inp('employer_cost', row?.mode === 'simple' ? row.employer_cost : '', 'type="number" min="1" step="1" required'))}
+    </fieldset>
+    <fieldset id="payroll-advanced" hidden disabled><legend>Aportes del empleador</legend>
+      <div class="grid g2">
+        ${financeField('Tipo de contrato', sel('contract_type', Object.entries(PAYROLL_CONTRACTS), row?.contract_type ?? 'indefinido'))}
+        ${financeField('Sueldo imponible', inp('gross_salary', row?.gross_salary || '', 'type="number" min="1" step="1" required'))}
+        ${financeField('Monto no imponible', inp('non_taxable', row?.non_taxable ?? 0, 'type="number" min="0" step="1"'))}
+      </div>
+      <div id="payroll-preview" aria-live="polite"></div>
+      <p class="small muted">Valores referenciales: confírmalos con tu contador</p>
+      <p class="small muted">El modo avanzado no genera liquidaciones ni calcula los descuentos de AFP o salud del trabajador.</p>
+    </fieldset>
+    ${financeField('Impuesto único retenido', inp('impuesto_unico', row?.impuesto_unico ?? 0, 'type="number" min="0" step="1"'))}
+    ${financeField('Notas', inp('notes', row?.notes))}
+    <div class="row"><button class="btn primary">Guardar</button><button class="btn" type="button" data-action="close-modal">Cancelar</button></div>
+  </form>`);
+  const f = $('#payroll-form', m);
+  const simple = $('#payroll-simple', f);
+  const advanced = $('#payroll-advanced', f);
+  const output = $('#payroll-preview', f);
+  let previewVersion = 0;
+  let timer;
+  const draw = (p) => {
+    output.innerHTML = `<table><tbody>
+      <tr><th scope="row">Base AFP</th><td class="right">${money(p.base_afp)}</td></tr>
+      <tr><th scope="row">Base de cesantía</th><td class="right">${money(p.base_cesantia)}</td></tr>
+      <tr><th scope="row">Cesantía del empleador</th><td class="right">${money(p.cesantia_empleador)}</td></tr>
+      <tr><th scope="row">SIS</th><td class="right">${money(p.sis)}</td></tr>
+      <tr><th scope="row">Aporte a pensión</th><td class="right">${money(p.aporte_empleador)}</td></tr>
+      <tr><th scope="row">Mutual</th><td class="right">${money(p.mutual)}</td></tr>
+      <tr><th scope="row">Total aportes</th><td class="right">${money(p.total_aportes)}</td></tr>
+      <tr><th scope="row">Costo empresa</th><td class="right"><b>${money(p.employer_cost)}</b></td></tr>
+    </tbody></table>`;
+  };
+  const updatePreview = () => {
+    clearTimeout(timer);
+    const version = ++previewVersion;
+    if (advanced.disabled) return;
+    const { gross_salary, non_taxable, contract_type } = form(advanced);
+    const payload = { mode: 'avanzado', gross_salary, non_taxable: non_taxable ?? 0, contract_type };
+    if (!gross_salary) { output.textContent = 'Ingresa el sueldo imponible para ver los aportes.'; return; }
+    if (row?.mode === 'avanzado' && ['gross_salary', 'non_taxable', 'contract_type'].every((key) => row[key] === payload[key])) {
+      draw(row.breakdown);
+      return;
+    }
+    output.textContent = 'Calculando aportes…';
+    timer = setTimeout(async () => {
+      try {
+        const breakdown = await POST('/payroll/preview', payload);
+        if (version === previewVersion && f.isConnected) draw(breakdown);
+      } catch (error) {
+        if (version === previewVersion && f.isConnected) output.textContent = error.message;
+      }
+    }, 150);
+  };
+  const toggleMode = () => {
+    const isAdvanced = f.elements.mode.value === 'avanzado';
+    simple.hidden = simple.disabled = isAdvanced;
+    advanced.hidden = advanced.disabled = !isAdvanced;
+    updatePreview();
+  };
+  f.elements.mode.onchange = toggleMode;
+  f.elements.gross_salary.oninput = f.elements.non_taxable.oninput = updatePreview;
+  f.elements.contract_type.onchange = updatePreview;
+  toggleMode();
+  f.onsubmit = act(async () => {
+    const data = form(f);
+    if (data.mode === 'simple') {
+      delete data.contract_type;
+      delete data.gross_salary;
+      delete data.non_taxable;
+    } else {
+      delete data.employer_cost;
+      data.non_taxable ??= 0;
+    }
+    data.impuesto_unico ??= 0;
+    if (row) await PUT('/payroll/' + row.id, data);
+    else await POST('/payroll', data);
+    closeModal();
+    toast('Sueldo guardado');
+    await reload();
+  });
+}
+
+function pageTaxSettings(el) {
+  const numeric = (name, value) => inp(name, value, 'type="number" step="any" min="0" required');
+  el.innerHTML = `<form class="card" id="tax-settings">
+    <h2>Honorarios</h2>
+    ${financeField('Retención predeterminada (%)', numeric('honorarios_retention_rate', S.honorarios_retention_rate))}
+    <h2>Aportes del empleador</h2>
+    <div class="grid g2">${Object.entries(PAYROLL_FIELDS).map(([name, label]) => financeField(label, numeric(name, S.payroll_rates[name]))).join('')}</div>
+    <p class="small muted">Valores referenciales: confírmalos con tu contador</p>
+    <p class="small muted">Valores revisados el 2026-11-17</p>
+    <button class="btn primary">Guardar</button>
+  </form>`;
+  $('#tax-settings', el).onsubmit = act(async (e) => {
+    const { honorarios_retention_rate, ...payroll_rates } = form(e.target);
+    S = await PUT('/settings', { honorarios_retention_rate, payroll_rates });
+    toast('Guardado');
   });
 }

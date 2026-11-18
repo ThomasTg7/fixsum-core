@@ -1,5 +1,5 @@
 const { all, get, run, tx } = require('./db');
-const { addIva, splitGross } = require('./chile');
+const { addIva, splitGross, payrollEmployerCost } = require('./chile');
 const { cleanRut, isValidRut } = require('./rut');
 const { AppError, audit, getSettings, money, lim } = require('./services');
 
@@ -177,7 +177,98 @@ function deleteHonorario(id, actor) {
   });
 }
 
+function validatePayrollPeriod(period) {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) throw new AppError('Ingresa un mes válido (AAAA-MM)');
+}
+
+const readPayroll = (row) => ({ ...row, breakdown: JSON.parse(row.breakdown) });
+
+function listPayroll({ period = '' } = {}) {
+  if (period) validatePayrollPeriod(period);
+  return all("SELECT * FROM payroll WHERE (? = '' OR period = ?) ORDER BY period DESC, id DESC", period, period).map(readPayroll);
+}
+
+function getPayroll(id) {
+  const row = Number.isSafeInteger(id) && get('SELECT * FROM payroll WHERE id = ?', id);
+  if (!row) throw new AppError('Registro de sueldo no encontrado', 404);
+  return readPayroll(row);
+}
+
+function payrollInputs(data, existing) {
+  const contract_type = data.contract_type ?? existing?.contract_type;
+  if (!['indefinido', 'plazo_fijo'].includes(contract_type)) throw new AppError('Selecciona un tipo de contrato válido');
+  return {
+    contract_type,
+    gross_salary: amount(data.gross_salary ?? existing?.gross_salary, 'sueldo imponible'),
+    non_taxable: amount(data.non_taxable ?? existing?.non_taxable ?? 0, 'monto no imponible', 0),
+  };
+}
+
+function calculatePayroll(inputs) {
+  const rates = getSettings().payroll_rates;
+  const breakdown = payrollEmployerCost(inputs, rates);
+  if (!Object.values(breakdown).every(Number.isSafeInteger)) throw new AppError('El cálculo excede los montos válidos');
+  return { ...breakdown, rates };
+}
+
+function previewPayroll(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new AppError('Ingresa los datos del sueldo');
+  if (data.mode === 'simple') return { employer_cost: amount(data.employer_cost, 'costo empresa') };
+  if (data.mode != null && data.mode !== 'avanzado') throw new AppError('Selecciona el modo simple o avanzado');
+  return calculatePayroll(payrollInputs(data));
+}
+
+function savePayroll(data, actor, id = null) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new AppError('Ingresa los datos del sueldo');
+  return tx(() => {
+    const existing = id === null ? null : getPayroll(id);
+    const period = trim(data.period ?? existing?.period);
+    validatePayrollPeriod(period);
+    const name = trim(data.employee_name ?? existing?.employee_name);
+    if (!name) throw new AppError('Ingresa el nombre del trabajador');
+    const rut = financeRut(data.employee_rut ?? existing?.employee_rut, 'del trabajador');
+    const mode = data.mode ?? existing?.mode ?? 'simple';
+    if (mode !== 'simple' && mode !== 'avanzado') throw new AppError('Selecciona el modo simple o avanzado');
+    const impuestoUnico = amount(data.impuesto_unico ?? existing?.impuesto_unico ?? 0, 'monto de impuesto único', 0);
+
+    let inputs = { gross_salary: 0, non_taxable: 0, contract_type: 'indefinido' };
+    let breakdown = {};
+    let cost;
+    if (mode === 'avanzado') {
+      inputs = payrollInputs(data, existing);
+      const unchanged = existing?.mode === mode && Object.keys(inputs).every((key) => inputs[key] === existing[key]);
+      breakdown = unchanged ? existing.breakdown : calculatePayroll(inputs);
+      cost = breakdown.employer_cost;
+    } else {
+      cost = amount(data.employer_cost ?? (existing?.mode === 'simple' ? existing.employer_cost : undefined), 'costo empresa');
+    }
+    const values = [period, name, rut, inputs.contract_type, mode, inputs.gross_salary, inputs.non_taxable, cost,
+      impuestoUnico, JSON.stringify(breakdown), trim(data.notes ?? existing?.notes)];
+    if (existing) {
+      run(`UPDATE payroll SET period = ?, employee_name = ?, employee_rut = ?, contract_type = ?, mode = ?,
+        gross_salary = ?, non_taxable = ?, employer_cost = ?, impuesto_unico = ?, breakdown = ?, notes = ? WHERE id = ?`, ...values, id);
+    } else {
+      const result = run(`INSERT INTO payroll (period, employee_name, employee_rut, contract_type, mode, gross_salary,
+        non_taxable, employer_cost, impuesto_unico, breakdown, notes, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ...values, actor?.id ?? null);
+      id = Number(result.lastInsertRowid);
+    }
+    audit(actor?.name, existing ? 'payroll.update' : 'payroll.create', { id });
+    return getPayroll(id);
+  });
+}
+
+function deletePayroll(id, actor) {
+  return tx(() => {
+    getPayroll(id);
+    run('DELETE FROM payroll WHERE id = ?', id);
+    audit(actor?.name, 'payroll.delete', { id });
+    return { ok: true };
+  });
+}
+
 module.exports = {
   EXPENSE_DOC_TYPES, listExpenses, getExpense, saveExpense, deleteExpense,
   listHonorarios, saveHonorario, deleteHonorario,
+  listPayroll, savePayroll, deletePayroll, previewPayroll,
 };
