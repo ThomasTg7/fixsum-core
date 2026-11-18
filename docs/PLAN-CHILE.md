@@ -713,17 +713,49 @@ Hazla **después** de tener todo configurado en local. **Ojo:** los datos de una
 
 ### Tarea 10.1: Tests en el runtime de Cloudflare
 
-- [ ] **Paso 1:** en una terminal: `npx wrangler dev --persist-to .wrangler-test` (borra antes esa carpeta para partir de cero). Espera "Ready on http://localhost:8787".
-- [ ] **Paso 2:** en otra terminal (bash): `TEST_URL=http://localhost:8787 npm test`. En PowerShell: `$env:TEST_URL='http://localhost:8787'; npm test`. Esperado: todo PASS.
-- [ ] **Paso 3:** si algo falla solo aquí, lo típico es: una migración con `BEGIN`/`SAVEPOINT`, una `tx()` anidada, una API solo de Node en `src/`, o `public/finanzas.js` bloqueado por `public/_headers`. Corrige y repite los pasos 1 y 2 hasta que pase.
-- [ ] **Paso 4:** commit `fix: compatibilidad Cloudflare` (si hubo cambios). Agrega `.wrangler-test/` a `.gitignore`.
+- [x] **Paso 1:** levanta `npx wrangler dev --persist-to .wrangler-test` con almacenamiento nuevo y espera `Ready on http://localhost:8787`. Para repetir, usa una subcarpeta nueva de `.wrangler-test/`.
+- [x] **Paso 2:** ejecuta `TEST_URL=http://localhost:8787 npm test` en Bash o `$env:TEST_URL='http://localhost:8787'; npm test` en PowerShell.
+- [x] **Paso 3:** comprueba los recursos estáticos, la carga de datos de ejemplo y el flujo de configuración inicial con `SETUP_CODE`. Se corrigió el favicon del seguimiento público y se repitieron las pruebas.
+- [x] **Paso 4:** agrega `.wrangler-test/` a `.gitignore` y registra los cambios en el commit `fix: compatibilidad Cloudflare`.
+
+Verificación del 2026-11-18. Pasaron 27 pruebas en Node y 27 contra Wrangler local. El empaquetado con `npm run deploy -- --dry-run` terminó bien. En Chrome se comprobó el rechazo del código inicial incorrecto, el alta con el código válido, la carga de ejemplo, Impuestos y el seguimiento público.
 
 ### Tarea 10.2: Despliegue (lo hace el dueño, con guía)
 
-- [ ] **Paso 1:** sube la rama `chile` a un repositorio GitHub **propio** (no al original).
-- [ ] **Paso 2:** opción A: en Cloudflare → Workers & Pages → Create → importa el repositorio. Opción B: `npx wrangler login` y luego `npm run deploy`.
-- [ ] **Paso 3:** **antes de abrir la URL**, define la variable secreta `SETUP_CODE` en Cloudflare (la primera persona que abre una instalación nueva queda como dueña).
-- [ ] **Paso 4:** abre la URL, crea la cuenta de dueño con el código y completa Configuración → Tienda (razón social, RUT, giro) y Tributario.
+- [ ] **Paso 1:** crea un repositorio en tu cuenta u organización de GitHub. Agrega su URL como remoto `taller` y publica ahí la rama `chile`. Reemplaza la URL de ejemplo por la de tu repositorio.
+
+  ```bash
+  git remote add taller https://github.com/TU-USUARIO/TU-REPO.git
+  git push -u taller chile
+  ```
+
+- [ ] **Paso 2:** en la rama `chile`, instala las dependencias e inicia sesión en Wrangler. Verifica que Wrangler muestre la cuenta del taller y que `openrepairpos` sea el nombre del Worker que quieres publicar.
+
+  ```bash
+  npm ci
+  npx wrangler login
+  npx wrangler whoami
+  ```
+
+- [ ] **Paso 3:** publica el Worker con `SETUP_CODE` incluido desde el primer despliegue. Usa un código aleatorio y guárdalo en tu gestor de contraseñas. En PowerShell 7 puedes ingresarlo sin mostrarlo y cargarlo desde un archivo temporal que se elimina al terminar. [Secretos de Cloudflare Workers](https://developers.cloudflare.com/workers/configuration/secrets/)
+
+  ```powershell
+  $codigoInicial = Read-Host 'Código para configurar el taller' -MaskInput
+  if ([string]::IsNullOrWhiteSpace($codigoInicial)) { throw 'Ingresa un código de configuración.' }
+  $archivoSecreto = Join-Path ([IO.Path]::GetTempPath()) ("openrepairpos-$([guid]::NewGuid()).json")
+  try {
+    @{ SETUP_CODE = $codigoInicial } | ConvertTo-Json -Compress | Set-Content -LiteralPath $archivoSecreto -Encoding utf8NoBOM
+    npm run deploy -- --secrets-file $archivoSecreto
+    if ($LASTEXITCODE -ne 0) { throw 'Falló el despliegue.' }
+  } finally {
+    if (Test-Path -LiteralPath $archivoSecreto) { Remove-Item -LiteralPath $archivoSecreto }
+    Remove-Variable codigoInicial
+  }
+  ```
+
+  En la URL de Wrangler, consulta `/api/status` antes de usar el asistente. En una instalación nueva, `setup_required` y `setup_code_required` deben ser `true`.
+
+- [ ] **Paso 4:** abre la URL del Worker, crea la cuenta de administrador con el código y completa **Configuración → Taller** (razón social, RUT y giro) y **Configuración → Tributario**. Si quieres desplegar automáticamente los cambios futuros, conecta el Worker al repositorio propio en **Workers & Pages → tu Worker → Settings → Builds** y elige `chile` como rama de producción. [Integración con GitHub](https://developers.cloudflare.com/workers/ci-cd/builds/git-integration/github-integration/)
 
 ---
 

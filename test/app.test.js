@@ -67,6 +67,15 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
   });
 
   await t.test('status change + public tracking hides internal notes', async () => {
+    const html = await fetch(base + '/');
+    assert.equal(html.status, 200);
+    assert.match(await html.text(), /<script src="\/finanzas\.js"><\/script>/);
+    const finance = await fetch(base + '/finanzas.js');
+    assert.equal(finance.status, 200);
+    assert.match(finance.headers.get('content-security-policy'), /script-src 'self'/);
+    const tracking = await fetch(base + `/track/${tk.tracking_code}`);
+    assert.equal(tracking.status, 200);
+    assert.match(await tracking.text(), /<link rel="icon" href="data:image\/svg\+xml,/);
     await call('POST', `/api/tickets/${tk.id}/notes`, { type: 'internal', body: 'secret' });
     await call('POST', `/api/tickets/${tk.id}/notes`, { type: 'diagnostic', body: 'Screen replaced' });
     await call('PUT', `/api/tickets/${tk.id}`, { status: 'Listo para retiro' });
