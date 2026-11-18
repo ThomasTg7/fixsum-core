@@ -668,8 +668,8 @@ assert.equal(feb.remanente_siguiente, 1900);
   - `14D3`: "Tasa Pro Pyme 12,5% transitoria (2025–2027). Confírmala para el año que declaras."
   - `14A`: "Régimen General, tasa 27%."
 
-- [ ] **Paso 1: test que falla:** con gastos de 2001 de la tarea anterior y `PUT /api/settings { tax_regime: '14D3', idpc_rate: 12.5, ppm_rate: 0.25 }`, `GET /api/tax/year?year=2001` devuelve `meses.length === 12`, `ingresos_netos === 0`, `gastos === 10000`, `renta_liquida_estimada === -10000`, `idpc === 0`. Con `tax_regime: '14D8'`, `nota_regimen` contiene "Global Complementario". Restaura `14D3` al final.
-- [ ] **Paso 2:** `npm test`. FAIL. **Paso 3:** implementa. **Paso 4:** PASS. **Paso 5:** commit `feat: estimación anual de impuesto a la renta`.
+- [x] **Paso 1: test que falla:** con gastos de 2001 de la tarea anterior y `PUT /api/settings { tax_regime: '14D3', idpc_rate: 12.5, ppm_rate: 0.25 }`, `GET /api/tax/year?year=2001` devuelve `meses.length === 12`, `ingresos_netos === 0`, `gastos === 10000`, `renta_liquida_estimada === -10000`, `idpc === 0`. Con `tax_regime: '14D8'`, `nota_regimen` contiene "Global Complementario". Restaura `14D3` al final.
+- [x] **Paso 2:** `npm test`. FAIL. **Paso 3:** implementa. **Paso 4:** PASS. **Paso 5:** commit `feat: estimación anual de impuesto a la renta`.
 
 ### Tarea 8.3: Pantalla "Impuestos" y herramienta MCP
 

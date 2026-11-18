@@ -390,9 +390,43 @@ function taxMonth(period) {
   return taxMonths([period], settings)[0];
 }
 
+const REGIME_NOTES = {
+  '14D3': 'Tasa Pro Pyme 12,5% transitoria (2025–2027), sujeta a requisitos. Confírmala para el año que declaras.',
+  '14D8': 'En Pro Pyme Transparente la renta se atribuye a los dueños y tributa en su Global Complementario o Impuesto Adicional. Los PPM se imputan en la declaración de los dueños.',
+  '14A': 'Régimen General, tasa 27%.',
+};
+
+function taxYear(value) {
+  const settings = getSettings();
+  value ??= localToday(settings.timezone).slice(0, 4);
+  const year = Number(value);
+  const prefix = String(year).padStart(4, '0');
+  if (!Number.isInteger(year) || year < 1 || year > 9999 || (typeof value !== 'number' && value !== prefix)) {
+    throw new AppError('Ingresa un año válido (AAAA)');
+  }
+  const periods = Array.from({ length: 12 }, (_, i) => `${prefix}-${String(i + 1).padStart(2, '0')}`);
+  const meses = taxMonths(periods, settings);
+  const totals = { ingresos_netos: 0, costo_ventas: 0, gastos: 0, sueldos: 0, honorarios: 0 };
+  let ppm = 0;
+  let rent = 0;
+  for (const m of meses) {
+    for (const field of Object.keys(totals)) totals[field] += m.resultado[field];
+    ppm += m.ppm;
+    rent += m.resultado.utilidad;
+  }
+  const regime = settings.tax_regime;
+  const idpcRate = regime === '14D8' ? 0 : settings.idpc_rate;
+  const idpc = money(Math.max(0, rent) * idpcRate / 100);
+  return {
+    year, regime, meses, ...totals, renta_liquida_estimada: rent,
+    idpc_rate: idpcRate, idpc, ppm_acumulado: ppm, saldo_estimado: idpc - ppm,
+    nota_regimen: REGIME_NOTES[regime], disclaimer: DISCLAIMER,
+  };
+}
+
 module.exports = {
   EXPENSE_DOC_TYPES, listExpenses, getExpense, saveExpense, deleteExpense,
   listHonorarios, saveHonorario, deleteHonorario,
   listPayroll, savePayroll, deletePayroll, previewPayroll,
-  taxMonth,
+  taxMonth, taxYear,
 };

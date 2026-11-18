@@ -119,6 +119,7 @@ The staff interface, printable documents and public repair tracking page use Chi
 
 ### Reports
 - The manager-only monthly tax API estimates F29 from sales, expenses, fee withholding and payroll withholding. It uses the shop's time zone for sales and carries unused IVA credit forward in whole pesos.
+- The annual tax API combines the 12 monthly results and estimates taxable income, IDPC and the balance after accumulated PPM using the shop's configured regime and rates.
 - Gross and net sales revenue, gross profit, IVA collected, cost of goods, outstanding balances, deposits held, and inventory value. Repair profitability and technician commissions use revenue excluding IVA.
 - Daily sales, payments by method, top devices, top sellers.
 - **Profit by repair type:** jobs, revenue, parts cost, profit, profit per job, margin.

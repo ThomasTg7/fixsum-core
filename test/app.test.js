@@ -691,3 +691,35 @@ test('chile: f29 mensual', async () => {
     await call('PUT', '/api/settings', { tax_start_period: '', iva_remanente_inicial: 0 });
   }
 });
+
+test('chile: estimación anual de renta', async () => {
+  assert.equal((await call('POST', '/api/login', { email: 'o@x.com', password: 'password123' })).status, 200);
+  const rates = { tax_regime: '14D3', idpc_rate: 12.5, ppm_rate: 0.25 };
+  assert.equal((await call('PUT', '/api/settings', rates)).status, 200);
+  const report = await call('GET', '/api/tax/year?year=2001');
+  assert.equal(report.status, 200, JSON.stringify(report.body));
+  const old = report.body;
+  assert.deepEqual([old.year, old.meses.length, old.ingresos_netos, old.gastos, old.renta_liquida_estimada, old.idpc],
+    [2001, 12, 0, 10000, -10000, 0]);
+  assert.equal(old.meses[11].period, '2001-12');
+  assert.equal(old.meses[11].remanente_siguiente, 1900);
+  const feb = await call('GET', '/api/tax/month?period=2001-02');
+  assert.deepEqual(old.meses[1], feb.body);
+  for (const year of ['2001.5', '10000', '1e3']) assert.equal((await call('GET', '/api/tax/year?year=' + year)).status, 400);
+
+  const current = (await call('GET', '/api/tax/month')).body.period;
+  const url = '/api/tax/year?year=' + current.slice(0, 4);
+  const estimate = (await call('GET', url)).body;
+  assert.equal(estimate.ppm_acumulado, estimate.meses.reduce((sum, m) => sum + m.ppm, 0));
+  assert.equal(estimate.idpc, Math.round(Math.max(0, estimate.renta_liquida_estimada) * 0.125));
+  assert.equal(estimate.saldo_estimado, estimate.idpc - estimate.ppm_acumulado);
+  assert.equal((await call('PUT', '/api/settings', { tax_regime: '14D8' })).status, 200);
+  try {
+    const transparent = (await call('GET', url)).body;
+    assert.equal(transparent.idpc, 0);
+    assert.equal(transparent.saldo_estimado, -transparent.ppm_acumulado);
+    assert.match(transparent.nota_regimen, /Global Complementario/);
+  } finally {
+    await call('PUT', '/api/settings', rates);
+  }
+});

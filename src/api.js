@@ -126,6 +126,7 @@ add('PUT', '/payroll/:id', 'admin', (c) => F.savePayroll(c.body, c.user, c.id));
 add('DELETE', '/payroll/:id', 'admin', (c) => F.deletePayroll(c.id, c.user));
 add('POST', '/payroll/preview', 'admin', (c) => F.previewPayroll(c.body));
 add('GET', '/tax/month', 'manager', (c) => F.taxMonth(c.query.period));
+add('GET', '/tax/year', 'manager', (c) => F.taxYear(c.query.year));
 
 // ------------------------------------------------------------------ dispatcher
 const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data ?? { ok: true }), { status, headers: { 'Content-Type': 'application/json', ...headers } });
