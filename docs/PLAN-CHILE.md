@@ -675,17 +675,19 @@ assert.equal(feb.remanente_siguiente, 1900);
 
 **Archivos:** `public/finanzas.js` (`pageImpuestos`), `public/app.js` (`NAV`: "Impuestos", rol `manager`; `ROUTES` `#/impuestos`), `src/mcp.js`, `test/app.test.js`
 
-- [ ] **Paso 1:** la pantalla tiene:
+- [x] **Paso 1:** la pantalla tiene:
   - Un banner fijo con `DISCLAIMER`.
   - Un selector de mes.
-  - La tarjeta **"F29 estimado"** con: IVA débito (boletas y facturas por separado), IVA crédito, remanente anterior, IVA a pagar, PPM (con la tasa), retención de honorarios, impuesto único y **Total estimado**. Abajo, la nota "Vence el 20 del mes siguiente si declaras por internet con facturación electrónica (si no, el 12). Remanente sin reajuste UTM."
+  - La tarjeta **"F29 estimado"** con: IVA débito (boletas y facturas por separado), IVA crédito, remanente anterior, IVA a pagar, PPM (con la tasa), retención de honorarios, impuesto único y **Total estimado**. Abajo, una nota según los [plazos del SII](https://www.sii.cl/preguntas_frecuentes/impuestos_mensuales/001_130_1060.htm) "Plazo general el día 12 del mes siguiente, extensión al día 20 con declaración y pago por internet cuando corresponda, y plazo hasta el día 28 para declaraciones sin pago por internet. Remanente sin reajuste UTM."
   - La tarjeta **"Resultado del mes"**: ingresos netos, costo de ventas, gastos, sueldos, honorarios y utilidad.
   - El aviso "Si anulaste una factura ya emitida en el SII, debes emitir una nota de crédito en el SII", visible cuando `anuladas > 0`.
   - En Configuración → Tributario: régimen, `ppm_rate`, `idpc_rate`, `iva_remanente_inicial` y `tax_start_period`. Al elegir un régimen, la UI propone los valores de `REGIME_DEFAULTS` (editables).
   - Un selector de año con la tabla de 12 meses, la tarjeta de renta anual con `nota_regimen` y un "Exportar CSV".
-- [ ] **Paso 2:** MCP: herramienta `tax_summary` (solo lectura, misma forma de `annotations` que `shop_report`) con argumentos opcionales `period` (YYYY-MM) o `year`. Devuelve `taxMonth` o `taxYear`. Descripción: "Resumen tributario estimado (IVA F29, PPM, retenciones, renta). Estimación referencial, no reemplaza al contador." Test: en el test MCP existente, llama `tax_summary` con `{ period: '2001-02' }` y verifica que la respuesta contenga `remanente_anterior`.
-- [ ] **Paso 3:** en Reportes agrega "Ventas netas (sin IVA)" y un enlace a Impuestos.
-- [ ] **Paso 4:** verificación manual completa con datos de ejemplo. `npm test` PASS. Commit `feat: pantalla de impuestos y herramienta MCP tax_summary`.
+- [x] **Paso 2:** MCP: herramienta `tax_summary` (solo lectura, misma forma de `annotations` que `shop_report`) con argumentos opcionales `period` (YYYY-MM) o `year`. Devuelve `taxMonth` o `taxYear`. Descripción: "Resumen tributario estimado (IVA F29, PPM, retenciones, renta). Estimación referencial, no reemplaza al contador." Test: en el test MCP existente, llama `tax_summary` con `{ period: '2001-02' }` y verifica que la respuesta contenga `remanente_anterior`.
+- [x] **Paso 3:** en Reportes agrega "Ventas netas (sin IVA)" y un enlace a Impuestos.
+- [x] **Paso 4:** verificación manual completa con datos de ejemplo. `npm test` PASS. Commit `feat: pantalla de impuestos y herramienta MCP tax_summary`.
+
+Verificación de la fase 8: 26 pruebas aprobadas en Node y 26 contra Wrangler local. En Chrome se comprobaron el F29, el remanente entre meses, la estimación anual, el CSV, la configuración tributaria, el aviso de anulación y el acceso por rol. La consola quedó sin errores.
 
 ---
 

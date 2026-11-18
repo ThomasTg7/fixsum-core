@@ -392,9 +392,23 @@ function editPayroll(row, month, reload) {
   });
 }
 
+const TAX_REGIMES = {
+  '14D3': 'Pro Pyme General (14 D N°3)',
+  '14D8': 'Pro Pyme Transparente (14 D N°8)',
+  '14A': 'General (14 A)',
+};
+
 function pageTaxSettings(el) {
   const numeric = (name, value) => inp(name, value, 'type="number" step="any" min="0" required');
   el.innerHTML = `<form class="card" id="tax-settings">
+    <h2>Impuestos</h2>
+    <div class="grid g2">
+      ${financeField('Régimen tributario', sel('tax_regime', Object.entries(TAX_REGIMES), S.tax_regime))}
+      ${financeField('Tasa de PPM (%)', numeric('ppm_rate', S.ppm_rate))}
+      ${financeField('Tasa de IDPC (%)', numeric('idpc_rate', S.idpc_rate))}
+      ${financeField('Remanente inicial de IVA', inp('iva_remanente_inicial', S.iva_remanente_inicial, 'type="number" step="1" min="0" required'))}
+      ${financeField('Período tributario inicial (opcional)', inp('tax_start_period', S.tax_start_period, 'type="month"'))}
+    </div>
     <h2>Honorarios</h2>
     ${financeField('Retención predeterminada (%)', numeric('honorarios_retention_rate', S.honorarios_retention_rate))}
     <h2>Aportes del empleador</h2>
@@ -403,9 +417,122 @@ function pageTaxSettings(el) {
     <p class="small muted">Valores revisados el 2026-11-17</p>
     <button class="btn primary">Guardar</button>
   </form>`;
-  $('#tax-settings', el).onsubmit = act(async (e) => {
-    const { honorarios_retention_rate, ...payroll_rates } = form(e.target);
-    S = await PUT('/settings', { honorarios_retention_rate, payroll_rates });
+  const f = $('#tax-settings', el);
+  f.elements.tax_regime.onchange = () => {
+    const rates = S.tax_regime_defaults[f.elements.tax_regime.value];
+    f.elements.ppm_rate.value = rates.ppm_rate;
+    f.elements.idpc_rate.value = rates.idpc_rate;
+  };
+  f.onsubmit = act(async (e) => {
+    const { tax_regime, ppm_rate, idpc_rate, iva_remanente_inicial, tax_start_period, honorarios_retention_rate, ...payroll_rates } = form(e.target);
+    S = await PUT('/settings', { tax_regime, ppm_rate, idpc_rate, iva_remanente_inicial, tax_start_period, honorarios_retention_rate, payroll_rates });
     toast('Guardado');
   });
+}
+
+const impuestosUrl = (period, year) => '#/impuestos?' + new URLSearchParams({ period, year: String(year).padStart(4, '0') });
+const taxMonthLabel = new Intl.DateTimeFormat('es-CL', { month: 'long', timeZone: 'UTC' });
+
+function taxAmounts(rows) {
+  return `<table class="totals"><tbody>${rows.map(([label, amount, emphasis]) => `
+    <tr ${emphasis ? 'class="grand"' : ''}><th scope="row">${esc(label)}</th><td class="right">${money(amount)}</td></tr>`).join('')}</tbody></table>`;
+}
+
+async function pageImpuestos(el) {
+  const hash = location.hash;
+  const params = new URLSearchParams(hash.split('?')[1]);
+  const period = params.get('period');
+  const year = params.get('year');
+  const q = /^(?!0000)\d{4}-(0[1-9]|1[0-2])$/.test(period) ? '?' + new URLSearchParams({ period }) : '';
+  const month = await GET('/tax/month' + q);
+  if (location.hash !== hash) return;
+  const yearValue = /^(?!0000)\d{4}$/.test(year) ? year : month.period.slice(0, 4);
+  const annual = await GET('/tax/year?' + new URLSearchParams({ year: yearValue }));
+  if (location.hash !== hash) return;
+
+  const f29 = [
+    ['IVA débito de boletas', month.ventas.boletas.iva],
+    ['IVA débito de facturas', month.ventas.facturas.iva],
+    ['IVA débito total', month.iva_debito],
+    ['IVA crédito', month.iva_credito],
+    ['Remanente anterior', month.remanente_anterior],
+    ['IVA a pagar', month.iva_a_pagar],
+    ['Remanente siguiente', month.remanente_siguiente],
+    [`PPM (${month.ppm_rate.toLocaleString('es-CL')}%)`, month.ppm],
+    ['Retención de honorarios', month.retencion_honorarios],
+    ['Impuesto único', month.impuesto_unico],
+    ['Total estimado', month.total_f29, true],
+  ];
+  const { resultado } = month;
+  const result = [
+    ['Ingresos netos', resultado.ingresos_netos], ['Costo de ventas', resultado.costo_ventas],
+    ['Gastos deducibles', resultado.gastos], ['Sueldos', resultado.sueldos], ['Honorarios', resultado.honorarios],
+    ['Utilidad', resultado.utilidad, true],
+  ];
+  const transparent = annual.regime === '14D8';
+  let balanceLabel = 'Saldo estimado (F22)';
+  if (transparent) balanceLabel = 'PPM imputables a los dueños';
+  else if (annual.saldo_estimado < 0) balanceLabel = 'Posible devolución';
+  else if (annual.saldo_estimado > 0) balanceLabel = 'A pagar en abril (F22)';
+  const income = [
+    ['Ingresos netos', annual.ingresos_netos], ['Costo de ventas', annual.costo_ventas],
+    ['Gastos deducibles', annual.gastos], ['Sueldos', annual.sueldos], ['Honorarios', annual.honorarios],
+    ['Renta líquida estimada', annual.renta_liquida_estimada, true],
+    [`IDPC (${annual.idpc_rate.toLocaleString('es-CL')}%)`, annual.idpc], ['PPM acumulado', annual.ppm_acumulado],
+    [balanceLabel, Math.abs(annual.saldo_estimado), true],
+  ];
+
+  el.innerHTML = pageTop('Impuestos') + `<div class="grid">
+    <aside class="card tax-disclaimer" aria-label="Alcance de la estimación"><strong>${esc(month.disclaimer)}</strong></aside>
+    <div class="row"><label for="tax-month">Mes</label><input id="tax-month" type="month" value="${esc(month.period)}"></div>
+    ${month.anuladas > 0 ? '<div class="card" role="status">Si anulaste una factura ya emitida en el SII, debes emitir una nota de crédito electrónica de anulación.</div>' : ''}
+    <div class="grid g2">
+      <section class="card" id="f29-estimado"><h2>F29 estimado</h2>${taxAmounts(f29)}
+        <p class="small muted">El plazo general es el día 12 del mes siguiente. Puede extenderse al día 20 si declaras y pagas por internet y cumples los requisitos del SII. Para declaraciones sin pago por internet, el plazo llega al día 28. Consulta el calendario del SII para el período.</p>
+        <p class="small muted">Remanente sin reajuste UTM.</p>
+      </section>
+      <section class="card" id="resultado-mes"><h2>Resultado del mes</h2>${taxAmounts(result)}</section>
+    </div>
+    <section class="card" id="renta-anual">
+      <div class="row" style="justify-content:space-between"><h2>Renta anual estimada</h2><button class="btn" id="export-impuestos">Exportar CSV</button></div>
+      <form class="row" id="tax-year-form"><label for="tax-year">Año comercial</label>
+        <input id="tax-year" type="number" min="1" max="9999" step="1" value="${esc(annual.year)}" required><button class="btn">Ver año</button>
+      </form>
+      <div class="table-wrap"><table style="margin-top:10px">
+        <thead><tr><th>Mes</th><th class="right">Ventas netas</th><th class="right">IVA crédito</th><th class="right">IVA a pagar</th>
+          <th class="right">PPM</th><th class="right">Retención de honorarios</th><th class="right">Impuesto único</th>
+          <th class="right">Total F29</th><th class="right">Utilidad</th></tr></thead>
+        <tbody>${annual.meses.map((m) => `<tr><th scope="row"><a href="${esc(impuestosUrl(m.period, annual.year))}" ${m.period === month.period ? 'aria-current="true"' : ''}>
+          ${esc(taxMonthLabel.format(new Date(m.period + '-01T00:00:00Z')))}</a></th>
+          <td class="right">${money(m.ppm_base)}</td><td class="right">${money(m.iva_credito)}</td><td class="right">${money(m.iva_a_pagar)}</td>
+          <td class="right">${money(m.ppm)}</td><td class="right">${money(m.retencion_honorarios)}</td><td class="right">${money(m.impuesto_unico)}</td>
+          <td class="right">${money(m.total_f29)}</td><td class="right">${money(m.resultado.utilidad)}</td></tr>`).join('')}</tbody>
+      </table></div>
+      <div class="hr"></div><h3>${esc(TAX_REGIMES[annual.regime])}</h3>${taxAmounts(income)}
+      <p class="small muted">${esc(annual.nota_regimen)}</p>
+    </section>
+  </div>`;
+  $('#tax-month', el).onchange = (e) => {
+    if (e.target.value) location.hash = impuestosUrl(e.target.value, annual.year);
+  };
+  $('#tax-year-form', el).onsubmit = (e) => {
+    e.preventDefault();
+    location.hash = impuestosUrl(month.period, Number($('#tax-year', el).value));
+  };
+  $('#export-impuestos', el).onclick = () => exportTaxYear(annual);
+}
+
+function exportTaxYear(annual) {
+  const fields = [
+    ['ventas_netas', (m) => m.ppm_base], ['iva_débito', (m) => m.iva_debito], ['iva_crédito', (m) => m.iva_credito],
+    ['iva_a_pagar', (m) => m.iva_a_pagar], ['ppm', (m) => m.ppm],
+    ['retención_honorarios', (m) => m.retencion_honorarios], ['impuesto_único', (m) => m.impuesto_unico],
+    ['total_f29', (m) => m.total_f29], ['utilidad', (m) => m.resultado.utilidad],
+  ];
+  const totals = fields.map(([, value]) => annual.meses.reduce((sum, m) => sum + value(m), 0));
+  downloadFinanceCsv(`impuestos-${String(annual.year).padStart(4, '0')}.csv`, [
+    ['período', ...fields.map(([label]) => label), 'idpc_anual', 'saldo_renta_anual'],
+    ...annual.meses.map((m) => [m.period, ...fields.map(([, value]) => value(m)), '', '']),
+    ['Total anual', ...totals, annual.idpc, annual.saldo_estimado],
+  ]);
 }

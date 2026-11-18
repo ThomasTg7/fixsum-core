@@ -247,6 +247,14 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp/${key}`)));
     const listed = (await client.listTools()).tools;
     const tools = listed.map((x) => x.name);
+    const taxTool = listed.find((x) => x.name === 'tax_summary');
+    assert.ok(taxTool);
+    assert.deepEqual(taxTool.annotations, listed.find((x) => x.name === 'shop_report').annotations);
+    const monthlyTax = await client.callTool({ name: 'tax_summary', arguments: { period: '2001-02' } });
+    assert.equal(monthlyTax.structuredContent.period, '2001-02');
+    assert.ok(Object.hasOwn(monthlyTax.structuredContent, 'remanente_anterior'));
+    const annualTax = await client.callTool({ name: 'tax_summary', arguments: { year: 2001 } });
+    assert.equal(annualTax.structuredContent.meses.length, 12);
     assert.equal(listed.find((x) => x.name === 'get_ticket').title, 'Consultar orden de trabajo');
     assert.match(client.getInstructions(), /Moneda: CLP en pesos enteros\. Los precios de venta incluyen IVA \(19%\)\./);
     for (const n of ['search', 'fetch', 'create_ticket', 'quote_repair', 'parts_reorder_list', 'book_appointment', 'record_deposit', 'log_repair_time']) assert.ok(tools.includes(n), n);
@@ -696,6 +704,8 @@ test('chile: estimación anual de renta', async () => {
   assert.equal((await call('POST', '/api/login', { email: 'o@x.com', password: 'password123' })).status, 200);
   const rates = { tax_regime: '14D3', idpc_rate: 12.5, ppm_rate: 0.25 };
   assert.equal((await call('PUT', '/api/settings', rates)).status, 200);
+  const taxSettings = await call('GET', '/api/settings');
+  assert.deepEqual(taxSettings.body.tax_regime_defaults['14D8'], { ppm_rate: 0.2, idpc_rate: 0 });
   const report = await call('GET', '/api/tax/year?year=2001');
   assert.equal(report.status, 200, JSON.stringify(report.body));
   const old = report.body;

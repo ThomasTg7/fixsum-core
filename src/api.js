@@ -3,6 +3,7 @@
 const S = require('./services');
 const A = require('./auth');
 const F = require('./finance');
+const { REGIME_DEFAULTS } = require('./chile');
 const { seedDemo } = require('./seed');
 
 const COOKIE = 'orp_session';
@@ -42,8 +43,14 @@ add('GET', '/me', 'tech', (c) => ({ ...c.user, ...(c.user.id ? S.clockStatus(c.u
 add('POST', '/clock/:action', 'tech', (c) => S.clock(c.user, c.params.action));
 add('GET', '/dashboard', 'tech', () => S.dashboard());
 
-add('GET', '/settings', 'tech', (c) => { const s = S.getSettings(); if (c.user.role !== 'admin') delete s.webhooks; return s; });
-add('PUT', '/settings', 'admin', (c) => S.updateSettings(c.body));
+const adminSettings = (settings) => ({ ...settings, tax_regime_defaults: REGIME_DEFAULTS });
+add('GET', '/settings', 'tech', (c) => {
+  const settings = S.getSettings();
+  if (c.user.role === 'admin') return adminSettings(settings);
+  delete settings.webhooks;
+  return settings;
+});
+add('PUT', '/settings', 'admin', (c) => adminSettings(S.updateSettings(c.body)));
 add('POST', '/webhooks/test', 'admin', (c) => { S.emit('test', { message: 'Evento de prueba de OpenRepairPOS', store: S.getSettings().store_name }); return { ok: true }; });
 
 add('GET', '/users', 'tech', () => A.listUsers());

@@ -7,6 +7,7 @@ const { CfWorkerJsonSchemaValidator } = require('@modelcontextprotocol/sdk/valid
 const { z } = require('zod');
 const S = require('./services');
 const A = require('./auth');
+const F = require('./finance');
 const pkg = require('../package.json');
 
 const READ = { readOnlyHint: true, openWorldHint: false };
@@ -138,6 +139,12 @@ function buildServer(actor) {
     WRITE, (a) => S.bookAppointment({ ...a, source: 'ai' }, actor));
   tool('shop_report', 'Reporte del taller', 'Muestra ingresos, utilidad total y por tipo de reparación, horas y comisiones de técnicos, abonos pendientes y las reparaciones más frecuentes en el rango de fechas.',
     { from: z.string().optional(), to: z.string().optional() }, READ, (a) => S.report(a));
+  tool('tax_summary', 'Resumen tributario', 'Resumen tributario estimado (IVA F29, PPM, retenciones, renta). Estimación referencial, no reemplaza al contador.',
+    { period: z.string().optional().describe('Mes en formato AAAA-MM'), year: z.number().int().optional().describe('Año de la estimación anual') },
+    READ, ({ period, year }) => {
+      if (period !== undefined && year !== undefined) throw new S.AppError('Indica un período mensual o un año');
+      return year === undefined ? F.taxMonth(period) : F.taxYear(year);
+    });
   tool('shop_info', 'Información del taller', 'Muestra el nombre, horario, dirección, teléfono, estados de OT, tipos de reparación, equipo de trabajo y cifras del panel de hoy.',
     {}, READ, () => {
       const s = S.getSettings();

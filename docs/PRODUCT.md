@@ -115,11 +115,12 @@ The staff interface, printable documents and public repair tracking page use Chi
 - Expense records include the document type, supplier, amounts in CLP and whether IVA credit and deductibility apply. Invoices show an IVA preview and allow a manual IVA amount. The REST API supports date, category and text filters.
 - In Gastos → Honorarios, managers can record fees with a live preview of withholding and net payment, review monthly totals and export CSV. Each record stores its withholding rate, so changes to the default apply to new records.
 - In Gastos → Sueldos, administrators can record the total employer cost directly or estimate it from taxable salary, non-taxable amounts and employer contributions. Advanced records store the rates and contribution breakdown. Administrators enter any withheld impuesto único by hand. The screen tracks employer costs and does not issue payslips.
-- Administrators can edit the default withholding rate and payroll parameters in Configuración → Tributario.
+- Administrators can edit the default withholding rate, payroll parameters, tax regime, PPM and IDPC rates and opening IVA credit in Configuración → Tributario.
 
 ### Reports
-- The manager-only monthly tax API estimates F29 from sales, expenses, fee withholding and payroll withholding. It uses the shop's time zone for sales and carries unused IVA credit forward in whole pesos.
-- The annual tax API combines the 12 monthly results and estimates taxable income, IDPC and the balance after accumulated PPM using the shop's configured regime and rates.
+- The Impuestos screen estimates monthly F29 and operating results from sales, eligible expenses, fee withholding and payroll withholding. It uses the shop's time zone for sales and carries unused IVA credit forward in whole pesos. The purchase totals cover expenses eligible for IVA credit.
+- The annual view combines 12 monthly results and estimates taxable income, IDPC and the balance after accumulated PPM using the configured regime and rates. It can export CSV. Managers can also query these estimates via REST or the read-only MCP tool `tax_summary`.
+- The app produces reference estimates. Tax filings and payments are handled through the SII.
 - Gross and net sales revenue, gross profit, IVA collected, cost of goods, outstanding balances, deposits held, and inventory value. Repair profitability and technician commissions use revenue excluding IVA.
 - Daily sales, payments by method, top devices, top sellers.
 - **Profit by repair type:** jobs, revenue, parts cost, profit, profit per job, margin.
@@ -143,7 +144,7 @@ OpenRepairPOS includes an MCP server, the standard way AI assistants connect to 
 - "¿Qué ítems tienen stock bajo? Crea una orden de compra para reponerlos."
 - "Profit by repair type this month?"
 
-**Tools available to the AI:** search, fetch, find/get/create customer, list/get/create ticket, change status, add note, add part or labor, record deposit, log repair time, quote repair (from the price list), search inventory, adjust stock, reorder list with optional supplier search links, create purchase order, create/get invoice, record payment, list/book appointments, shop report, shop info.
+**Tools available to the AI:** search, fetch, find/get/create customer, list/get/create ticket, change status, add note, add part or labor, record deposit, log repair time, quote repair (from the price list), search inventory, adjust stock, reorder list with optional supplier search links, create purchase order, create/get invoice, record payment, list/book appointments, shop report, tax summary, shop info.
 
 **How to connect:**
 1. In OpenRepairPOS: Settings → AI & API → Create key. Copy the MCP link.

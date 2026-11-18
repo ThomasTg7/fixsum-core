@@ -138,6 +138,8 @@ tr.overdue td:first-child { box-shadow: inset 3px 0 var(--danger); }
 
 /* ---- small screens: never scroll sideways */
 main { min-width: 0; overflow-x: hidden; }
+main:has(.tax-disclaimer) { overflow-x: clip; }
+.tax-disclaimer { position: sticky; top: 0; z-index: 1; }
 .card { min-width: 0; }
 .tabs { overflow-x: auto; scrollbar-width: none; }
 .tabs a { white-space: nowrap; }

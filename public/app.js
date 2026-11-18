@@ -144,14 +144,14 @@ function renderLogin(name) {
 const NAV = [
   ['#/', 'Panel', 'tech'], ['#/tickets', 'Órdenes de trabajo', 'tech'], ['#/pos', 'Punto de venta', 'tech'], ['#/customers', 'Clientes', 'tech'],
   ['#/invoices', 'Ventas', 'tech'], ['#/appointments', 'Agenda', 'tech'], ['#/inventory', 'Inventario', 'tech'],
-  ['#/prices', 'Lista de precios', 'tech'], ['#/purchase-orders', 'Órdenes de compra', 'manager'], ['#/gastos', 'Gastos', 'manager'], ['#/reports', 'Reportes', 'manager'], ['#/settings', 'Configuración', 'admin'],
+  ['#/prices', 'Lista de precios', 'tech'], ['#/purchase-orders', 'Órdenes de compra', 'manager'], ['#/gastos', 'Gastos', 'manager'], ['#/reports', 'Reportes', 'manager'], ['#/impuestos', 'Impuestos', 'manager'], ['#/settings', 'Configuración', 'admin'],
 ];
 const ROUTES = [
   [/^\/$/, pageDashboard], [/^\/tickets$/, pageTickets], [/^\/tickets\/new$/, pageNewTicket], [/^\/tickets\/(\d+)$/, pageTicket],
   [/^\/customers$/, pageCustomers], [/^\/customers\/(\d+)$/, pageCustomer], [/^\/inventory$/, pageInventory], [/^\/inventory\/(\d+)$/, pageItem],
   [/^\/prices$/, pagePrices], [/^\/pos$/, pagePOS], [/^\/invoices$/, pageInvoices], [/^\/invoices\/(\d+)$/, pageInvoice],
   [/^\/purchase-orders$/, pagePOs], [/^\/purchase-orders\/(\d+)$/, pagePO], [/^\/appointments$/, pageAppointments],
-  [/^\/gastos$/, pageGastos], [/^\/reports$/, pageReports], [/^\/settings(?:\/(\w+))?$/, pageSettings],
+  [/^\/gastos$/, pageGastos], [/^\/reports$/, pageReports], [/^\/impuestos$/, pageImpuestos], [/^\/settings(?:\/(\w+))?$/, pageSettings],
 ];
 window.addEventListener('hashchange', () => ME && route());
 function shell() {
@@ -178,7 +178,7 @@ function drawTimerBadge() {
 }
 async function route() {
   const path = location.hash.replace(/^#/, '').split('?')[0] || '/';
-  const need = [[/^\/settings/, 'admin'], [/^\/reports/, 'manager'], [/^\/purchase-orders/, 'manager'], [/^\/gastos$/, 'manager']].find(([re]) => re.test(path))?.[1];
+  const need = [[/^\/settings/, 'admin'], [/^\/(reports|purchase-orders|gastos|impuestos)(\/|$)/, 'manager']].find(([re]) => re.test(path))?.[1];
   const main = shell();
   $('#side').classList.remove('open');
   $$('.side nav a').forEach((a) => a.classList.toggle('on', a.getAttribute('href') === '#' + (path.match(/^\/[\w-]*/)?.[0] || '/')));
@@ -813,8 +813,8 @@ async function pageReports(el) {
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
   const r = await GET('/reports?' + q);
   const max = Math.max(1, ...r.daily.map((x) => x.revenue));
-  el.innerHTML = pageTop('Reportes', `<form class="row" id="rf"><input type="date" name="from" value="${esc(r.from)}"><input type="date" name="to" value="${esc(r.to)}"><button class="btn">Aplicar</button><button type="button" class="btn" id="csv">Exportar CSV</button></form>`) + `
-  <div class="grid g4"><div class="card stat"><div class="n">${money(r.sales.net_revenue)}</div><div class="l">Ingresos sin IVA</div></div><div class="card stat"><div class="n">${money(r.sales.gross_profit)}</div><div class="l">Utilidad bruta</div></div>
+  el.innerHTML = pageTop('Reportes', `<form class="row" id="rf"><input type="date" name="from" value="${esc(r.from)}"><input type="date" name="to" value="${esc(r.to)}"><button class="btn">Aplicar</button><button type="button" class="btn" id="csv">Exportar CSV</button><a class="btn" href="#/impuestos">Ver impuestos</a></form>`) + `
+  <div class="grid g4"><div class="card stat"><div class="n">${money(r.sales.net_revenue)}</div><div class="l">Ventas netas (sin IVA)</div></div><div class="card stat"><div class="n">${money(r.sales.gross_profit)}</div><div class="l">Utilidad bruta</div></div>
     <div class="card stat"><div class="n">${r.tickets_closed}<span class="muted" style="font-size:14px"> / ${r.tickets_created}</span></div><div class="l">OT cerradas / creadas</div></div><div class="card stat"><div class="n">${money(r.inventory_value)}</div><div class="l">Valor del inventario al costo</div></div></div>
   <div class="grid g2" style="margin-top:14px">
     <div class="card"><h2>Ventas diarias</h2>${r.daily.map((x) => `<div class="row small" style="margin:3px 0"><span style="width:84px">${d(x.day)}</span><div class="grow"><div class="bar" style="width:${(x.revenue / max) * 100}%"></div></div><span style="width:80px" class="right">${money(x.revenue)}</span></div>`).join('') || '<div class="muted">Sin ventas en el período.</div>'}</div>
