@@ -4,6 +4,7 @@ const clp = new Intl.NumberFormat('es-CL', {
   style: 'currency', currency: 'CLP', useGrouping: 'always', minimumFractionDigits: 0, maximumFractionDigits: 0,
 });
 const formatClp = (amount) => clp.format(amount);
+const isMonthPeriod = (period) => typeof period === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(period);
 
 function splitGross(gross, ratePct) {
   gross = Math.round(gross);
@@ -40,4 +41,4 @@ const REGIME_DEFAULTS = {
 };
 const DISCLAIMER = 'Estimación referencial. No reemplaza a tu contador ni al SII.';
 
-module.exports = { formatClp, splitGross, addIva, netPrice, payrollEmployerCost, REGIME_DEFAULTS, DISCLAIMER };
+module.exports = { formatClp, isMonthPeriod, splitGross, addIva, netPrice, payrollEmployerCost, REGIME_DEFAULTS, DISCLAIMER };

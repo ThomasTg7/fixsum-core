@@ -1,7 +1,7 @@
 const { all, get, run, tx } = require('./db');
-const { addIva, splitGross, payrollEmployerCost } = require('./chile');
+const { addIva, splitGross, payrollEmployerCost, isMonthPeriod, DISCLAIMER } = require('./chile');
 const { cleanRut, isValidRut } = require('./rut');
-const { AppError, audit, getSettings, money, lim } = require('./services');
+const { AppError, audit, getSettings, money, lim, localDay, localToday, prorateSaleDiscount } = require('./services');
 
 const EXPENSE_DOC_TYPES = ['factura', 'factura_exenta', 'boleta', 'sin_documento', 'otro'];
 const trim = (value) => String(value ?? '').trim();
@@ -178,7 +178,7 @@ function deleteHonorario(id, actor) {
 }
 
 function validatePayrollPeriod(period) {
-  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) throw new AppError('Ingresa un mes válido (AAAA-MM)');
+  if (!isMonthPeriod(period)) throw new AppError('Ingresa un mes válido (AAAA-MM)');
 }
 
 const readPayroll = (row) => ({ ...row, breakdown: JSON.parse(row.breakdown) });
@@ -267,8 +267,132 @@ function deletePayroll(id, actor) {
   });
 }
 
+function firstTaxPeriod(saleMonth) {
+  const sale = get(`SELECT MIN(${saleMonth}) AS period FROM invoices i WHERE status <> 'void'`).period;
+  const expense = get('SELECT substr(MIN(date), 1, 7) AS period FROM expenses').period;
+  return [sale, expense].filter(Boolean).sort()[0];
+}
+
+function priorIvaCarry(start, until, saleMonth, initial) {
+  if (start >= until) return start === until ? initial : 0;
+  const history = all(`SELECT period, SUM(debit) AS debit, SUM(credit) AS credit FROM (
+    SELECT ${saleMonth} AS period, i.tax AS debit, 0 AS credit FROM invoices i WHERE i.status <> 'void'
+    UNION ALL
+    SELECT substr(date, 1, 7) AS period, 0 AS debit, iva AS credit FROM expenses
+      WHERE iva_credit = 1 AND date >= ? AND date < ?
+  ) WHERE period >= ? AND period < ? GROUP BY period ORDER BY period`,
+  start + '-01', until + '-01', start, until);
+  // Months without either debit or credit carry over the balance unchanged.
+  return history.reduce((carry, m) => Math.max(0, carry + money(m.credit) - money(m.debit)), initial);
+}
+
+function taxSales(months, saleMonth, first, last) {
+  const sales = all(`SELECT ${saleMonth} AS period, i.doc_type, i.status, i.total, i.tax, i.discount,
+      COALESCE(SUM(l.qty * l.unit_cost), 0) AS cost, COALESCE(SUM(l.qty * l.unit_price), 0) AS gross,
+      COALESCE(SUM(CASE WHEN l.taxable THEN l.qty * l.unit_price ELSE 0 END), 0) AS taxable
+    FROM invoices i LEFT JOIN invoice_lines l ON l.invoice_id = i.id AND i.status <> 'void'
+    WHERE ${saleMonth} BETWEEN ? AND ? GROUP BY i.id`, first, last);
+  for (const sale of sales) {
+    const m = months.get(sale.period);
+    if (sale.status === 'void') { m.anuladas++; continue; }
+    const group = sale.doc_type === 'factura' ? m.ventas.facturas : m.ventas.boletas;
+    group.count++;
+    group.total += sale.total;
+    group.net += sale.total - sale.tax;
+    group.iva += sale.tax;
+    const bases = prorateSaleDiscount(sale.gross, sale.taxable, sale.discount);
+    m.ventas.exento += bases.total - bases.taxableGross;
+    m.resultado.costo_ventas += sale.cost;
+  }
+}
+
+function taxOutgoings(months, first, last) {
+  const from = first + '-01';
+  const to = last + '-31';
+  const expenses = all(`SELECT substr(date, 1, 7) AS period, COUNT(CASE WHEN iva_credit = 1 THEN 1 END) AS count,
+      SUM(CASE WHEN iva_credit = 1 THEN net ELSE 0 END) AS net,
+      SUM(CASE WHEN iva_credit = 1 THEN iva ELSE 0 END) AS iva,
+      SUM(CASE WHEN deductible = 1 AND is_inventory = 0 THEN CASE WHEN iva_credit = 1 THEN net ELSE total END ELSE 0 END) AS gastos
+    FROM expenses WHERE date BETWEEN ? AND ? GROUP BY period`, from, to);
+  for (const e of expenses) {
+    const m = months.get(e.period);
+    m.compras = { count: e.count, net: money(e.net), iva: money(e.iva) };
+    m.resultado.gastos = money(e.gastos);
+  }
+  const fees = all(`SELECT substr(date, 1, 7) AS period, SUM(gross) AS gross, SUM(retention) AS retention
+    FROM honorarios WHERE date BETWEEN ? AND ? GROUP BY period`, from, to);
+  for (const fee of fees) {
+    const m = months.get(fee.period);
+    m.retencion_honorarios = money(fee.retention);
+    m.resultado.honorarios = money(fee.gross);
+  }
+  const payroll = all(`SELECT period, SUM(employer_cost) AS cost, SUM(impuesto_unico) AS tax
+    FROM payroll WHERE period BETWEEN ? AND ? GROUP BY period`, first, last);
+  for (const p of payroll) {
+    const m = months.get(p.period);
+    m.impuesto_unico = money(p.tax);
+    m.resultado.sueldos = money(p.cost);
+  }
+}
+
+function finishTaxMonth(m, carry, ppmRate) {
+  const { ventas, resultado } = m;
+  const sales = [ventas.boletas, ventas.facturas];
+  const debit = money(sales.reduce((sum, sale) => sum + sale.iva, 0));
+  const income = money(sales.reduce((sum, sale) => sum + sale.net, 0));
+  for (const sale of sales) {
+    sale.total = money(sale.total);
+    sale.net = money(sale.net);
+    sale.iva = money(sale.iva);
+  }
+  const credit = m.compras.iva;
+  const balance = debit - credit - carry;
+  const ivaDue = Math.max(0, balance);
+  const ppm = money(income * ppmRate / 100);
+  resultado.ingresos_netos = income;
+  resultado.costo_ventas = money(resultado.costo_ventas);
+  resultado.utilidad = income - resultado.costo_ventas - resultado.gastos - resultado.sueldos - resultado.honorarios;
+  return {
+    ...m, iva_debito: debit, iva_credito: credit, remanente_anterior: carry,
+    iva_a_pagar: ivaDue, remanente_siguiente: Math.max(0, -balance),
+    ppm_base: income, ppm_rate: ppmRate, ppm,
+    total_f29: ivaDue + ppm + m.retencion_honorarios + m.impuesto_unico, disclaimer: DISCLAIMER,
+  };
+}
+
+function taxMonths(periods, settings) {
+  const first = periods[0];
+  const last = periods.at(-1);
+  const saleMonth = `substr(${localDay('i.created_at', settings.timezone)}, 1, 7)`;
+  const months = new Map(periods.map((period) => [period, {
+    period, ventas: { boletas: { count: 0, total: 0, net: 0, iva: 0 }, facturas: { count: 0, total: 0, net: 0, iva: 0 }, exento: 0 },
+    anuladas: 0, compras: { count: 0, net: 0, iva: 0 }, retencion_honorarios: 0, impuesto_unico: 0,
+    resultado: { ingresos_netos: 0, costo_ventas: 0, gastos: 0, sueldos: 0, honorarios: 0, utilidad: 0 },
+  }]));
+  taxSales(months, saleMonth, first, last);
+  taxOutgoings(months, first, last);
+
+  const start = settings.tax_start_period || firstTaxPeriod(saleMonth) || first;
+  const initial = money(settings.iva_remanente_inicial);
+  let carry = priorIvaCarry(start, first, saleMonth, initial);
+  return [...months.values()].map((m) => {
+    if (m.period === start) carry = initial;
+    const result = finishTaxMonth(m, carry, settings.ppm_rate);
+    if (m.period >= start) carry = result.remanente_siguiente;
+    return result;
+  });
+}
+
+function taxMonth(period) {
+  const settings = getSettings();
+  period ??= localToday(settings.timezone).slice(0, 7);
+  if (!isMonthPeriod(period)) throw new AppError('Ingresa un período tributario válido (AAAA-MM)');
+  return taxMonths([period], settings)[0];
+}
+
 module.exports = {
   EXPENSE_DOC_TYPES, listExpenses, getExpense, saveExpense, deleteExpense,
   listHonorarios, saveHonorario, deleteHonorario,
   listPayroll, savePayroll, deletePayroll, previewPayroll,
+  taxMonth,
 };

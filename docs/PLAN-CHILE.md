@@ -631,7 +631,7 @@ Reglas:
 - `total_f29 = iva_a_pagar + ppm + retencion_honorarios + impuesto_unico`.
 - `resultado.costo_ventas` = Σ `qty * unit_cost` de las líneas de las ventas no anuladas del mes. `gastos` = Σ, en gastos con `deductible = 1` e `is_inventory = 0`, de `(iva_credit ? net : total)`. `sueldos` = Σ `employer_cost`. `honorarios` = Σ `gross`. `utilidad = ingresos_netos - costo_ventas - gastos - sueldos - honorarios`.
 
-- [ ] **Paso 1: tests que fallan** (`test('chile: f29 mensual', ...)`). Las ventas siempre se crean "hoy", así que se miden **diferencias** en el mes actual; el remanente se prueba con gastos en 2001, un año sin otros datos:
+- [x] **Paso 1: tests que fallan** (`test('chile: f29 mensual', ...)`). Las ventas siempre se crean "hoy", así que se miden **diferencias** en el mes actual; el remanente se prueba con gastos en 2001, un año sin otros datos:
 ```js
 const before = (await call('GET', '/api/tax/month')).body; // sin period = mes local del taller
 const per = before.period;
@@ -652,9 +652,9 @@ assert.equal(feb.remanente_anterior, 1900);
 assert.equal(feb.iva_a_pagar, 0);
 assert.equal(feb.remanente_siguiente, 1900);
 ```
-- [ ] **Paso 2:** `npm test`. FAIL.
-- [ ] **Paso 3:** implementa `taxMonth` y la ruta.
-- [ ] **Paso 4:** `npm test` PASS. Commit `feat: estimación mensual F29 (IVA, PPM, retenciones)`.
+- [x] **Paso 2:** `npm test`. FAIL.
+- [x] **Paso 3:** implementa `taxMonth` y la ruta.
+- [x] **Paso 4:** `npm test` PASS. Commit `feat: estimación mensual F29 (IVA, PPM, retenciones)`.
 
 ### Tarea 8.2: Estimación anual de renta
 

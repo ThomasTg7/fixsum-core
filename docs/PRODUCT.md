@@ -118,6 +118,7 @@ The staff interface, printable documents and public repair tracking page use Chi
 - Administrators can edit the default withholding rate and payroll parameters in Configuración → Tributario.
 
 ### Reports
+- The manager-only monthly tax API estimates F29 from sales, expenses, fee withholding and payroll withholding. It uses the shop's time zone for sales and carries unused IVA credit forward in whole pesos.
 - Gross and net sales revenue, gross profit, IVA collected, cost of goods, outstanding balances, deposits held, and inventory value. Repair profitability and technician commissions use revenue excluding IVA.
 - Daily sales, payments by method, top devices, top sellers.
 - **Profit by repair type:** jobs, revenue, parts cost, profit, profit per job, margin.

@@ -635,3 +635,59 @@ test('chile: sueldos', async () => {
   assert.deepEqual((await call('DELETE', `/api/payroll/${simple.body.id}`)).body, { ok: true });
   assert.equal((await call('DELETE', `/api/payroll/${simple.body.id}`)).status, 404);
 });
+
+test('chile: f29 mensual', async () => {
+  assert.equal((await call('POST', '/api/login', { email: 'o@x.com', password: 'password123' })).status, 200);
+  const report = await call('GET', '/api/tax/month');
+  assert.equal(report.status, 200, JSON.stringify(report.body));
+  const before = report.body;
+  const period = before.period;
+  assert.match(period, /^\d{4}-(0[1-9]|1[0-2])$/);
+  const month = () => call('GET', `/api/tax/month?period=${period}`).then((r) => r.body);
+  const sale = await call('POST', '/api/invoices', { lines: [{ description: 'Pantalla', unit_price: 119000, unit_cost: 50000, taxable: 1 }] });
+  assert.equal(sale.status, 200);
+  assert.equal((await call('POST', '/api/expenses', { date: `${period}-01`, doc_type: 'factura', net: 10000 })).status, 200);
+  let after = await month();
+  assert.equal(after.iva_debito - before.iva_debito, 19000);
+  assert.equal(after.iva_credito - before.iva_credito, 1900);
+  assert.equal(after.ppm_base - before.ppm_base, 100000);
+  assert.equal(after.ppm - before.ppm, 250);
+  assert.equal(after.resultado.costo_ventas - before.resultado.costo_ventas, 50000);
+  assert.equal(after.resultado.gastos - before.resultado.gastos, 10000);
+  assert.equal((await call('POST', `/api/invoices/${sale.body.id}/void`, {})).status, 200);
+  after = await month();
+  assert.equal(after.iva_debito - before.iva_debito, 0);
+  assert.equal(after.anuladas - before.anuladas, 1);
+  assert.equal(after.ppm_base, before.ppm_base);
+  assert.equal(after.resultado.costo_ventas, before.resultado.costo_ventas);
+
+  const customer = await call('POST', '/api/customers', { first_name: 'Empresa F29', rut: '76.086.428-5', giro: 'Comercio' });
+  const mixed = await call('POST', '/api/invoices', { customer_id: customer.body.id, doc_type: 'factura', discount: 1690, lines: [
+    { description: 'Repuesto', unit_price: 11900, taxable: 1 }, { description: 'Servicio', unit_price: 5000, taxable: 0 },
+  ] });
+  assert.equal(mixed.status, 200);
+  const withMixed = await month();
+  assert.equal(withMixed.ventas.exento - after.ventas.exento, mixed.body.exempt);
+  assert.equal(withMixed.ventas.facturas.iva - after.ventas.facturas.iva, 1710);
+  assert.equal(withMixed.ventas.facturas.count - after.ventas.facturas.count, 1);
+  assert.equal(withMixed.ventas.boletas.count, after.ventas.boletas.count);
+
+  const october = (await call('GET', '/api/tax/month?period=2026-10')).body;
+  assert.ok(october.retencion_honorarios >= 30500);
+  assert.ok(october.impuesto_unico >= 2000);
+  assert.ok(october.compras.iva >= 19000);
+  assert.equal(october.total_f29, october.iva_a_pagar + october.ppm + october.retencion_honorarios + october.impuesto_unico);
+  assert.equal((await call('POST', '/api/expenses', { date: '2001-01-10', doc_type: 'factura', net: 10000 })).status, 200);
+  const feb = (await call('GET', '/api/tax/month?period=2001-02')).body;
+  assert.deepEqual([feb.remanente_anterior, feb.iva_a_pagar, feb.remanente_siguiente], [1900, 0, 1900]);
+  assert.equal((await call('GET', '/api/tax/month?period=2001-13')).status, 400);
+  assert.equal((await call('PUT', '/api/settings', { tax_regime: 'invalid' })).status, 400);
+  assert.equal((await call('PUT', '/api/settings', { tax_start_period: '2001-13' })).status, 400);
+  assert.equal((await call('PUT', '/api/settings', { tax_start_period: '2001-03', iva_remanente_inicial: 500 })).status, 200);
+  try {
+    const apr = (await call('GET', '/api/tax/month?period=2001-04')).body;
+    assert.equal(apr.remanente_anterior, 500);
+  } finally {
+    await call('PUT', '/api/settings', { tax_start_period: '', iva_remanente_inicial: 0 });
+  }
+});

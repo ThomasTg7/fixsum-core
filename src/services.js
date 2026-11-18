@@ -3,7 +3,7 @@
 const crypto = require('node:crypto');
 const { tx, all, get, run } = require('./db');
 const notify = require('./notify');
-const { formatClp, splitGross } = require('./chile');
+const { formatClp, isMonthPeriod, splitGross, REGIME_DEFAULTS } = require('./chile');
 const { cleanRut, isValidRut } = require('./rut');
 
 // Database constraint errors become clear messages instead of "Server error".
@@ -67,15 +67,15 @@ function tzRules(tz) {
   return rules;
 }
 // SQL expression for the shop-local calendar day of a UTC timestamp column (all values are generated here, safe to inline).
-function localDay(col) {
-  const { first, changes } = tzRules(getSettings().timezone);
+function localDay(col, timezone = getSettings().timezone) {
+  const { first, changes } = tzRules(timezone);
   if (!changes.length) return `date(${col}, '${first} minutes')`;
   let expr = 'CASE';
   let cur = first;
   for (const [at, o] of changes) { expr += ` WHEN datetime(${col}) < '${at}' THEN '${cur} minutes'`; cur = o; }
   return `date(${col}, ${expr} ELSE '${cur} minutes' END)`;
 }
-const localToday = () => new Date(Date.now() + tzOffsetMinutes(getSettings().timezone) * 60000).toISOString().slice(0, 10);
+const localToday = (timezone = getSettings().timezone) => new Date(Date.now() + tzOffsetMinutes(timezone) * 60000).toISOString().slice(0, 10);
 const now = () => new Date().toISOString();
 
 // ---------------------------------------------------------------- settings
@@ -93,6 +93,10 @@ const DEFAULT_SETTINGS = {
   currency: 'CLP',
   timezone: 'America/Santiago',
   tax_rate: 19,
+  tax_regime: '14D3',
+  ...REGIME_DEFAULTS['14D3'],
+  iva_remanente_inicial: 0,
+  tax_start_period: '',
   honorarios_retention_rate: 15.25,
   payroll_rates: {
     uf_value: 40845,
@@ -147,6 +151,18 @@ function getSettings() {
   return s;
 }
 function updateSettings(patch) {
+  if ('tax_regime' in patch && (typeof patch.tax_regime !== 'string' || !Object.hasOwn(REGIME_DEFAULTS, patch.tax_regime))) {
+    throw new AppError('Selecciona un régimen tributario válido');
+  }
+  if ('tax_start_period' in patch && patch.tax_start_period !== '' && !isMonthPeriod(patch.tax_start_period)) {
+    throw new AppError('El período tributario inicial debe tener el formato AAAA-MM');
+  }
+  for (const key of ['ppm_rate', 'idpc_rate', 'iva_remanente_inicial']) {
+    if (key in patch && (!Number.isFinite(patch[key]) || patch[key] < 0)) {
+      throw new AppError('Las tasas tributarias y el remanente inicial deben ser números de cero o más');
+    }
+  }
+  if ('iva_remanente_inicial' in patch) patch.iva_remanente_inicial = money(patch.iva_remanente_inicial);
   if ('honorarios_retention_rate' in patch &&
       (!Number.isFinite(patch.honorarios_retention_rate) || patch.honorarios_retention_rate < 0)) {
     throw new AppError('La tasa de retención de honorarios debe ser un número de cero o más');
@@ -626,13 +642,17 @@ function publicTicket(code) {
 }
 
 // ---------------------------------------------------------------- invoices / POS
-function calcTotals(lines, discount, taxRate) {
-  const subtotal = money(lines.reduce((a, l) => a + l.qty * l.unit_price, 0));
-  const taxableBase = lines.reduce((a, l) => a + (l.taxable ? l.qty * l.unit_price : 0), 0);
+function prorateSaleDiscount(gross, taxableBase, discount) {
+  const subtotal = money(gross);
   const d = Math.min(Math.max(0, money(discount)), subtotal);
   const taxableGross = money(taxableBase - (subtotal ? d * taxableBase / subtotal : 0));
+  return { subtotal, discount: d, taxableGross, total: subtotal - d };
+}
+function calcTotals(lines, discount, taxRate) {
+  const gross = lines.reduce((a, l) => a + l.qty * l.unit_price, 0);
+  const taxableBase = lines.reduce((a, l) => a + (l.taxable ? l.qty * l.unit_price : 0), 0);
+  const { subtotal, discount: d, taxableGross, total } = prorateSaleDiscount(gross, taxableBase, discount);
   const { iva: tax } = splitGross(taxableGross, taxRate);
-  const total = subtotal - d;
   return { subtotal, discount: d, tax, total, net: total - tax, exempt: total - taxableGross };
 }
 const cleanFolio = (folio) => String(folio ?? '').trim().slice(0, 20);
@@ -1050,6 +1070,7 @@ function dashboard() {
 module.exports = {
   READY_STATUS, CANCELLED_STATUS,
   money, lim,
+  localDay, prorateSaleDiscount,
   friendlyError, importItems,
   AppError, getSettings, updateSettings, DEFAULT_SETTINGS, audit,
   searchCustomers, getCustomer, saveCustomer, addStoreCredit,
