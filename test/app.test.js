@@ -39,7 +39,7 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
   assert.equal(part.stock, 3);
   const cust = (await call('POST', '/api/customers', { first_name: 'Ana', phone: '713-555-0100' })).body;
   const tk = (await call('POST', '/api/tickets', { customer_id: cust.id, brand: 'Apple', model: 'iPhone 13', issue: 'cracked' })).body;
-  assert.match(tk.number, /^T-\d+/);
+  assert.match(tk.number, /^OT-\d+/); // Chile: prefijo predeterminado de órdenes de trabajo
 
   await t.test('attaching a part reserves stock and shows low stock', async () => {
     await call('POST', `/api/tickets/${tk.id}/items`, { item_id: part.id });
@@ -262,4 +262,14 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     }
     await client.close();
   });
+});
+
+test('chile: helpers de IVA', () => {
+  const { splitGross, addIva, netPrice } = require('../src/chile');
+  assert.deepEqual(splitGross(11900, 19), { net: 10000, iva: 1900 });
+  assert.deepEqual(splitGross(10000, 19), { net: 8403, iva: 1597 });
+  assert.deepEqual(splitGross(0, 19), { net: 0, iva: 0 });
+  assert.deepEqual(addIva(10000, 19), { net: 10000, iva: 1900, total: 11900 });
+  assert.equal(netPrice(11900, 1, 19), 10000);
+  assert.equal(netPrice(5000, 0, 19), 5000);
 });

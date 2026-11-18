@@ -163,7 +163,7 @@ git commit -m "chore: preparar fork chileno (rama, reglas para agentes)"
   - `REGIME_DEFAULTS = { '14D3': { ppm_rate: 0.25, idpc_rate: 12.5 }, '14D8': { ppm_rate: 0.2, idpc_rate: 0 }, '14A': { ppm_rate: 0, idpc_rate: 27 } }`.
   - `DISCLAIMER = 'Estimación referencial. No reemplaza a tu contador ni al SII.'`
 
-- [ ] **Paso 1: test que falla.** Al final de `test/app.test.js` crea un `test('chile: helpers de IVA', ...)` que haga `require('../src/chile')`, una función pura que sirve también en modo `TEST_URL`:
+- [x] **Paso 1: test que falla.** Al final de `test/app.test.js` crea un `test('chile: helpers de IVA', ...)` que haga `require('../src/chile')`, una función pura que sirve también en modo `TEST_URL`:
 ```js
 const { splitGross, addIva, netPrice } = require('../src/chile');
 assert.deepEqual(splitGross(11900, 19), { net: 10000, iva: 1900 });
@@ -173,12 +173,12 @@ assert.deepEqual(addIva(10000, 19), { net: 10000, iva: 1900, total: 11900 });
 assert.equal(netPrice(11900, 1, 19), 10000);
 assert.equal(netPrice(5000, 0, 19), 5000);
 ```
-- [ ] **Paso 2:** corre `npm test`. Esperado: FAIL con `Cannot find module '../src/chile'`.
-- [ ] **Paso 3:** crea `src/chile.js` (CommonJS) con las exportaciones de arriba.
-- [ ] **Paso 4:** cambia `money` en `src/services.js:26` a `(n) => Math.round(Number(n) || 0)`.
-- [ ] **Paso 5:** cambia en `DEFAULT_SETTINGS` (solo estas claves; los textos van en la Fase 2): `currency: 'CLP'`, `timezone: 'America/Santiago'`, `tax_rate: 19`, `ticket_prefix: 'OT-'`, `invoice_prefix: 'V-'`, `po_prefix: 'OC-'`, `diagnostic_fee: 15000`.
-- [ ] **Paso 6:** corre `npm test`. El test nuevo pasa. Los tests antiguos que fallen por `T-` → `OT-`, IVA o redondeo a entero se ajustan **solo en el valor esperado**, con un comentario `// Chile: <motivo>`. Cualquier otro fallo es un bug tuyo: corrígelo en el código.
-- [ ] **Paso 7:** commit `feat: CLP entero y valores por defecto de Chile`.
+- [x] **Paso 2:** corre `npm test`. Esperado: FAIL con `Cannot find module '../src/chile'`.
+- [x] **Paso 3:** crea `src/chile.js` (CommonJS) con las exportaciones de arriba.
+- [x] **Paso 4:** cambia `money` en `src/services.js:26` a `(n) => Math.round(Number(n) || 0)`.
+- [x] **Paso 5:** cambia en `DEFAULT_SETTINGS` (solo estas claves; los textos van en la Fase 2): `currency: 'CLP'`, `timezone: 'America/Santiago'`, `tax_rate: 19`, `ticket_prefix: 'OT-'`, `invoice_prefix: 'V-'`, `po_prefix: 'OC-'`, `diagnostic_fee: 15000`.
+- [x] **Paso 6:** corre `npm test`. El test nuevo pasa. Los tests antiguos que fallen por `T-` → `OT-`, IVA o redondeo a entero se ajustan **solo en el valor esperado**, con un comentario `// Chile: <motivo>`. Cualquier otro fallo es un bug tuyo: corrígelo en el código.
+- [x] **Paso 7:** commit `feat: CLP entero y valores por defecto de Chile`.
 
 ### Tarea 1.2: IVA incluido en ventas (servidor + POS)
 

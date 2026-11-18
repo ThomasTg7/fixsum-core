@@ -23,7 +23,7 @@ class AppError extends Error {
   }
 }
 const notFound = (what) => new AppError(`${what} not found`, 404);
-const money = (n) => Math.round((Number(n) || 0) * 100) / 100;
+const money = (n) => Math.round(Number(n) || 0);
 // Coerce untrusted input to a number (never store text in numeric columns).
 const num = (v, def = 0) => { const n = Number(v); return Number.isFinite(n) ? n : def; };
 const int = (v, def = 0) => Math.trunc(num(v, def));
@@ -83,14 +83,14 @@ const DEFAULT_SETTINGS = {
   store_email: '',
   store_address: '',
   store_hours: 'Mon–Sat 10:00–19:00',
-  currency: 'USD',
-  timezone: 'America/Chicago',
-  tax_rate: 8.25,
-  ticket_prefix: 'T-',
-  invoice_prefix: 'INV-',
-  po_prefix: 'PO-',
+  currency: 'CLP',
+  timezone: 'America/Santiago',
+  tax_rate: 19,
+  ticket_prefix: 'OT-',
+  invoice_prefix: 'V-',
+  po_prefix: 'OC-',
   default_warranty_days: 90,
-  diagnostic_fee: 30,
+  diagnostic_fee: 15000,
   ticket_statuses: [
     'New', 'Diagnosing', 'Waiting for approval', 'Waiting for parts',
     'In repair', 'Ready for pickup', 'Completed', 'Cancelled',
