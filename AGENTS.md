@@ -2,7 +2,7 @@
 
 Instructions for AI coding agents (Codex, Claude Code, Cursor, Copilot and others) working on OpenRepairPOS. Humans: see [README.md](README.md).
 
-OpenRepairPOS is free, open-source repair shop software (tickets, POS, inventory, invoices, reports) with a built-in MCP server for Claude and ChatGPT. Each shop runs its own copy, usually on Cloudflare Workers via the Deploy to Cloudflare button.
+OpenRepairPOS is open-source software for repair shops in Chile. Each shop runs its own copy on Node.js or Cloudflare Workers. The app includes an MCP server, repair orders, POS, inventory, invoices and finance.
 
 ## Commands
 
@@ -20,7 +20,10 @@ Run the tests on **both** runtimes when you touch the database, transactions, th
 
 | Path | What it is |
 |---|---|
-| `src/services.js` | All business logic: tickets, invoices, payments, stock, deposits, store credit, reports, settings |
+| `src/services.js` | Repair shop operations: tickets, invoices, payments, stock, deposits, store credit, reports, settings |
+| `src/chile.js` | CLP formatting, IVA helpers, employer contribution calculation and tax regime defaults |
+| `src/rut.js` | Chilean RUT normalization, validation and formatting |
+| `src/finance.js` | Expenses, fee withholding, payroll and monthly and annual tax estimates |
 | `src/api.js` | REST routes (`add(method, path, role, handler)`) and error handling |
 | `src/mcp.js` | MCP server: tool definitions for Claude and ChatGPT |
 | `src/auth.js` | Users, roles, sessions, API keys, login throttling |
@@ -29,6 +32,7 @@ Run the tests on **both** runtimes when you touch the database, transactions, th
 | `src/app.js` | Framework-free fetch handler shared by both runtimes; security headers |
 | `server.js` / `src/worker.mjs` | Node.js entry / Cloudflare Worker + Durable Object entry |
 | `public/` | Single-page web app (vanilla JS, no build step) and the customer tracking page |
+| `public/finanzas.js` | Expenses, fees, payroll, tax estimates and tax settings screens |
 | `test/app.test.js` | End-to-end tests over HTTP and MCP |
 | `docs/PRODUCT.md` | Product truth: what the app does and doesn't do. Keep it in sync with the code |
 

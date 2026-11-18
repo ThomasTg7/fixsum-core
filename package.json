@@ -1,7 +1,7 @@
 {
   "name": "openrepairpos",
   "version": "0.5.0",
-  "description": "Free, open-source POS and repair shop management: tickets, inventory, invoices, and an MCP server for Claude & ChatGPT. One-click deploy to Cloudflare.",
+  "description": "Software libre de órdenes de trabajo, punto de venta, inventario y finanzas para servicios técnicos en Chile, con servidor MCP.",
   "main": "server.js",
   "scripts": {
     "start": "node --no-warnings server.js",

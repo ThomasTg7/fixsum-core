@@ -1,5 +1,49 @@
 // Sample data so a new shop can try every screen. Used by `npm run seed` and the setup wizard.
 const S = require('./services');
+const F = require('./finance');
+const { tx } = require('./db');
+
+function seedFinance(admin, supply) {
+  const today = S.localToday();
+  const period = today.slice(0, 7);
+  const prior = new Date(period + '-01T00:00:00Z');
+  prior.setUTCMonth(prior.getUTCMonth() - 1);
+  const previousPeriod = prior.toISOString().slice(0, 7);
+
+  tx(() => {
+    for (const [month, lastDay, power, fees] of [
+      [previousPeriod, 5, 26990, 75000],
+      [period, Number(today.slice(8)), 29990, 80000],
+    ]) {
+      const date = (day) => month + '-' + String(Math.min(day, lastDay)).padStart(2, '0');
+      F.saveExpense({
+        date: date(1), category: 'Arriendo', description: 'Arriendo del local', supplier_name: 'Inmobiliaria de Ejemplo',
+        doc_type: 'factura', net: 350000, payment_method: 'transfer',
+      }, admin);
+      F.saveExpense({
+        date: date(2), category: 'Servicios básicos', description: 'Cuenta de luz', supplier_name: 'Eléctrica de Ejemplo',
+        doc_type: 'boleta', total: power, payment_method: 'transfer',
+      }, admin);
+      const po = S.createPO({
+        supplier: 'Distribuidora de Insumos de Ejemplo',
+        lines: [{ item_id: supply.id, qty: 10 }],
+      });
+      S.receivePO({ po_id: po.id, supplier_invoice: { folio: String(9000 + po.id), date: date(3), net: supply.cost * 10 } }, admin);
+      F.saveExpense({
+        date: date(4), category: 'Transporte y envíos', description: 'Traslado local',
+        doc_type: 'sin_documento', total: 5000, payment_method: 'cash',
+      }, admin);
+      F.saveHonorario({
+        date: date(5), provider_name: 'Prestador de Ejemplo', description: 'Apoyo técnico externo', gross: fees,
+      }, admin);
+      F.savePayroll({ period: month, employee_name: 'Trabajadora de Ejemplo', mode: 'simple', employer_cost: 1500000, impuesto_unico: 8500 }, admin);
+      F.savePayroll({
+        period: month, employee_name: 'Trabajador de Ejemplo', mode: 'avanzado', contract_type: 'indefinido',
+        gross_salary: 990000, non_taxable: 45000,
+      }, admin);
+    }
+  });
+}
 
 function seedDemo(admin, tech = null) {
   const items = [
@@ -43,6 +87,7 @@ function seedDemo(admin, tech = null) {
   S.setTicketStatus({ ticket_id: t3.id, status: 'Entregado', notify_customer: false }, admin);
   S.createInvoice({ customer_id: c1.id, lines: [{ item_id: items[5].id, qty: 1 }, { item_id: items[6].id, qty: 2 }], payments: [{ method: 'cash' }] }, admin);
   S.bookAppointment({ name: 'Diego Morales', phone: '+56 9 5550 0177', starts_at: `${d(0)}T15:00`, title: 'Presupuesto de pantalla para iPad' }, admin);
+  seedFinance(admin, items[6]);
 }
 
 module.exports = { seedDemo };

@@ -733,3 +733,43 @@ test('chile: estimación anual de renta', async () => {
     await call('PUT', '/api/settings', rates);
   }
 });
+
+test('chile: datos de ejemplo de finanzas', () => {
+  const { execFileSync } = require('node:child_process');
+  execFileSync(process.execPath, ['--no-warnings', '-e', `
+    const assert = require('node:assert/strict');
+    const path = require('node:path');
+    const { nodeDriver } = require('./src/drivers/node');
+    const { setDriver, migrate } = require('./src/db');
+    setDriver(nodeDriver(path.join(process.env.DATA_DIR, 'demo-finanzas.db')));
+    migrate();
+    const S = require('./src/services');
+    const A = require('./src/auth');
+    const F = require('./src/finance');
+    const admin = A.saveUser({ name: 'Demo', email: 'demo@example.test', password: 'password123', role: 'admin' });
+    require('./src/seed').seedDemo(admin);
+    const today = S.localToday();
+    const date = new Date(today.slice(0, 7) + '-01T00:00:00Z');
+    for (const monthsAgo of [0, 1]) {
+      const period = date.toISOString().slice(0, 7);
+      const range = { from: period + '-01', to: monthsAgo ? new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).toISOString().slice(0, 10) : today };
+      const expenses = F.listExpenses(range);
+      assert.equal(expenses.length, 4, period);
+      assert.equal(expenses.filter((e) => e.doc_type === 'factura').length, 2);
+      const stock = expenses.find((e) => e.is_inventory);
+      assert.ok(stock.po_id && stock.iva_credit);
+      assert.equal(expenses.find((e) => e.doc_type === 'sin_documento').deductible, 0);
+      const fees = F.listHonorarios(range);
+      assert.equal(fees.length, 1);
+      const payroll = F.listPayroll({ period });
+      assert.deepEqual(payroll.map((p) => p.mode).sort(), ['avanzado', 'simple']);
+      assert.ok(payroll.find((p) => p.mode === 'avanzado').breakdown.rates);
+      const tax = F.taxMonth(period);
+      assert.equal(tax.iva_credito, expenses.reduce((sum, e) => sum + e.iva * e.iva_credit, 0));
+      assert.equal(tax.retencion_honorarios, fees[0].retention);
+      assert.equal(tax.impuesto_unico, payroll.reduce((sum, p) => sum + p.impuesto_unico, 0));
+      assert.equal(tax.resultado.gastos, expenses.reduce((sum, e) => sum + (e.deductible && !e.is_inventory ? (e.iva_credit ? e.net : e.total) : 0), 0));
+      date.setUTCMonth(date.getUTCMonth() - 1);
+    }
+  `], { cwd: path.resolve(__dirname, '..') });
+});

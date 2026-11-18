@@ -1,209 +1,55 @@
-# OpenRepairPOS — product truth
+# OpenRepairPOS Chile · Documentación de producto
 
-The single source of truth for what OpenRepairPOS is and does. The website, guides, FAQ, social posts and anything an AI says about the product must agree with this file. If a feature isn't listed under "What it does today", don't claim it.
+- **Versión descrita** · 0.5.0, rama `chile`, hasta la fase 9.
+- **Última revisión contra el código** · 2026-11-18.
+- **Licencia** · [MIT](../LICENSE).
 
-- **Version described:** 0.5.0
-- **Last checked against the code:** 2026-11-03
-- **Website:** https://openrepairpos.com
-- **Source code:** https://github.com/turkert/openrepairpos
-- **License:** MIT (free to use, change and share, including commercially)
-- **Made by:** OpenRepairPOS, an independent open-source project (MIT), maintained by its contributors.
+OpenRepairPOS es software libre para talleres de reparación que administran sus equipos, ventas, inventario y finanzas en una instancia propia. Puedes ejecutar una copia local con Node.js. El repositorio también incluye la configuración de Cloudflare Workers y Durable Objects. Las instrucciones de arranque y pruebas están en el [README](../README.md).
 
----
+## Configuración chilena
 
-## In one sentence
+La interfaz del personal, el seguimiento al cliente y las descripciones de MCP usan español de Chile. Las instalaciones nuevas usan pesos chilenos enteros, zona horaria `America/Santiago` e IVA de 19% como valores iniciales. Los precios de venta incluyen IVA cuando corresponde y los costos de compra se registran netos. Las OT, ventas y órdenes de compra parten con los prefijos `OT-`, `V-` y `OC-`.
 
-OpenRepairPOS is free, open-source software for running a repair shop (tickets, point of sale, inventory, invoices and reports), which each shop runs in its own free Cloudflare account and can control from Claude or ChatGPT.
+En **Configuración → Taller** se registran la razón social, el RUT, el giro y los datos de contacto. El RUT de clientes, taller, proveedores y trabajadores se normaliza y valida cuando se ingresa.
 
-## Who it's for
+## Órdenes de trabajo, clientes y agenda
 
-- **Main audience:** independent phone, tablet and computer repair shops, from one technician to a small team.
-- **Also fits:** other repair shops that check in an item, fix it and invoice for it (watches, cameras, consoles, small electronics). Shops can add their own ticket fields, such as VIN or mileage.
-- **Not built for:** multi-location chains, franchise management, mail-in repair depots or warranty centers. Those features don't exist yet.
+- Recepción de equipos con problema informado, IMEI o serie, prioridad, técnico asignado y fecha estimada. Las OT incluyen lista de chequeo, campos personalizables, notas internas, repuestos, mano de obra, firma y garantía.
+- Vista de lista o tablero, estados editables, etiquetas y comprobantes de recepción. El personal puede usar un temporizador por OT o registrar tiempo manualmente.
+- Cada OT tiene un enlace privado de seguimiento. El cliente puede ver el estado, la fecha estimada y las novedades de diagnóstico. La clave de desbloqueo y las notas internas quedan reservadas al personal.
+- Los abonos se aplican al crear la venta. Un excedente puede quedar como saldo a favor del cliente. La ficha del cliente muestra sus OT, ventas y saldo, y la búsqueda acepta nombre, contacto, empresa o RUT.
+- Agenda de dos semanas y avisos automáticos por correo o SMS en los estados que el taller configure.
 
-## What it costs
+## Ventas, inventario y compras
 
-| | Cost |
+- Punto de venta con búsqueda, lectura de códigos de barras, cantidades, descuentos, vuelto y registro de pagos. Se pueden guardar ventas impagas o con pagos parciales.
+- Boleta o factura interna desde el POS o una OT. La boleta es la opción inicial. Para una factura se requiere un cliente con RUT válido y giro. El comprobante de boleta muestra precios con IVA incluido. El de factura muestra precios unitarios netos, neto afecto, exento, IVA y total. Encargados y administradores pueden anotar el folio SII.
+- Inventario de repuestos, productos y servicios con SKU, códigos de barras, costos netos, stock bajo, historial de movimientos, series, conteos e importación CSV. La lista de precios puede vincular una reparación a un repuesto.
+- Órdenes de compra con recepción total o parcial. Al recepcionar se actualizan stock y costo, y se puede registrar la factura del proveedor como gasto de inventario asociado a la orden.
+- La lista de reposición sugiere cantidades y permite crear una orden de compra o descargar un CSV. En **Configuración → Proveedor**, cada taller puede habilitar una búsqueda mediante una URL HTTPS que contiene `{query}`. La consulta se arma con el SKU del proveedor o el nombre del ítem y la búsqueda parte desactivada.
+
+## Gastos, honorarios y sueldos
+
+- **Gastos** muestra los montos netos, IVA, total e IVA crédito del mes. Permite registrar, editar, eliminar y exportar gastos. Cada registro guarda el documento, el proveedor y los indicadores de IVA crédito y deducibilidad. En facturas se puede revisar el IVA calculado o ingresar el monto del documento.
+- **Honorarios** incluye una vista previa de la retención y del líquido, totales mensuales y exportación CSV. Cada boleta de honorarios conserva la tasa con que se registró.
+- **Sueldos**, disponible para administradores, registra el costo empresa directamente en modo simple o estima los aportes del empleador en modo avanzado. Se puede ingresar manualmente el impuesto único retenido. Los registros avanzados guardan sus tasas y desglose. La pantalla está pensada para registrar costos del empleador.
+
+## Reportes e Impuestos
+
+- **Reportes** presenta ventas netas, IVA, utilidad bruta, costo de ventas, stock valorizado, saldos pendientes, ventas diarias, medios de pago, reparaciones y rendimiento por técnico. Incluye filtro por fechas y exportación CSV.
+- **Impuestos** muestra el F29 estimado por mes, con IVA débito de boletas y facturas, IVA crédito, remanente, PPM, retención de honorarios e impuesto único. La vista anual reúne los doce meses y estima la renta líquida, el IDPC y el saldo después de descontar los PPM acumulados. Incluye exportación CSV.
+- En **Configuración → Tributario**, el administrador ajusta régimen, tasas de PPM e IDPC, retención predeterminada, parámetros de sueldos, remanente inicial y período de inicio.
+
+**No hay conexión con el SII.** Las ventas impresas son comprobantes internos y las estimaciones son referenciales. Las declaraciones y los documentos tributarios electrónicos se tramitan con el SII.
+
+## Acceso, integraciones y datos de ejemplo
+
+| Rol | Acceso principal |
 |---|---|
-| The software | Free. No subscription, no per-user or per-ticket fees. |
-| Hosting on Cloudflare | Free on the Cloudflare Workers Free plan for a typical shop. Cloudflare's limits apply, e.g. 100,000 requests a day. |
-| Optional extras the shop pays for directly | SMS (Twilio), email (Resend or the shop's own email server), its own domain name. |
-| Claude or ChatGPT | The shop's own plan. See "AI assistants" for which plans work. |
+| Técnico (`tech`) | OT, clientes, punto de venta, agenda y consulta de inventario. |
+| Encargado (`manager`) | Gestión de inventario y compras, anulaciones, gastos, honorarios, reportes e Impuestos. |
+| Administrador (`admin`) | Sueldos, configuración, usuarios, llaves de API y webhooks. |
 
-The project doesn't host shops, store their data or charge for anything.
+Las llaves de API actúan con permisos de encargado. MCP ofrece herramientas de consulta y operación. Con `tax_summary` se pueden consultar estimaciones por mes o año. La clave de desbloqueo de los equipos se omite de las respuestas MCP. El taller puede configurar correos, SMS y webhooks. La aplicación conserva los datos en la instancia del taller y no incorpora telemetría.
 
----
-
-## How a shop gets it
-
-### Option 1: One-click on Cloudflare (recommended)
-1. Click **Deploy to Cloudflare** on openrepairpos.com or the GitHub page.
-2. Sign in to (or create) a free **Cloudflare** account and a free **GitHub** account. Both are required: Cloudflare copies the code into the shop's GitHub, then builds and runs it.
-3. Click **Deploy**. Cloudflare creates the app and its database. It takes about two minutes.
-4. Open the new address (e.g. `openrepairpos.<name>.workers.dev`) and create the owner account. Tick "Add sample data" to try it with sample data first.
-5. Optional: connect the shop's own domain in Cloudflare (e.g. `repairs.myshop.com`).
-
-**Important:** whoever opens a fresh install first becomes its owner, so the shop should create its account right after deploying. Shops that want extra safety can add a `SETUP_CODE` variable in Cloudflare before opening the address.
-
-### Option 2: Run it on your own computer or server
-Docker (`docker compose up -d`) or Node.js 22.5+ (`npm start`). Data is a single SQLite file in the `data/` folder. Claude and ChatGPT can only reach it if the shop also puts it online over HTTPS. This option is for technical users.
-
-### Updates
-A Cloudflare install is a copy in the shop's GitHub account. It does **not** update automatically when a new version is released. *(An update notice and one-click update are planned.)*
-
----
-
-## What it does today
-
-New Chile installations default to CLP in whole pesos, the Santiago time zone, and a 19% tax rate. The staff app and public tracking page display CLP with thousands separators and no decimals, including four-digit amounts such as $1.000. The default diagnostic fee is $15.000, and the default prefixes are OT- for repair tickets, V- for sales, and OC- for purchase orders.
-
-Repair status defaults, checklists, repair types, customer notifications and demo data use Chilean Spanish. The status migration translates the former default labels on existing tickets and in status settings while preserving custom labels.
-
-In Configuración → Taller, admins can save the shop's legal name, RUT and business activity (giro). Customer and shop RUTs are optional and checked with the modulo 11 verification digit.
-
-REST errors and MCP instructions, tool titles and descriptions use Chilean Spanish. MCP tool names and input fields keep their existing names.
-
-The staff interface, printable documents and public repair tracking page use Chilean Spanish. Sales printouts are internal documents with no tax validity.
-
-### Repair tickets
-- Check in a device: customer, device type, brand, model, IMEI/serial, passcode, problem, priority, due date.
-- Repair type (editable list) and up to 30 shop-defined extra fields (e.g. VIN, mileage, color).
-- Quick pick from the shop's repair price list, which fills in device, price and warranty, and reserves the linked part.
-- Pre-repair and post-repair checklists (editable list).
-- Custom statuses in the shop's own order. Default: New → Diagnosing → Waiting for approval → Waiting for parts → In repair → Ready for pickup → Completed / Cancelled.
-- List view and drag-and-drop board view. Overdue tickets are highlighted. Filter by status, technician and text.
-- Assign a technician. Internal notes (staff only) and diagnostic notes (shown to the customer).
-- Parts and labor lines. Parts come out of stock when added and go back when removed.
-- **Deposits** taken at check-in or later. They're applied to the invoice automatically. Any excess becomes store credit.
-- **Job timer:** start/stop per technician, plus manual time entries.
-- Warranty days per ticket.
-- Customer signature on the shop's terms, collected on screen by mouse, finger or pen.
-- Printable bench label and drop-off receipt.
-- Once a ticket is invoiced, its parts and labor are locked. Voiding the invoice unlocks them.
-
-### Customer updates
-- Each ticket has a private tracking link. It shows status, progress, estimate, due date and technician updates, with no login. Internal notes and passcodes are never shown.
-- Automatic email and/or SMS when a ticket reaches chosen statuses. Default: Waiting for approval, Waiting for parts, Ready for pickup. Email needs Resend or SMTP; SMS needs Twilio. Either can also go to a webhook.
-
-### Point of sale and invoices
-- Product tiles, search and barcode scanning (any USB/Bluetooth scanner that types).
-- Edit quantity, price and discount. Taxable sales prices include IVA at the shop's configured rate. Discounts are shared proportionally between taxable and exempt items before calculating the included IVA.
-- Payment methods: cash (with change calculation), card, bank transfer, store credit, other.
-- **Card payments by design:** cards run on the shop's own terminal, so the shop keeps its processor and rates, and card numbers never enter OpenRepairPOS (no card data to protect, no processor lock-in). The payment is then recorded here. Public wording: present this as a benefit, not as a missing feature (owner decision 2026-11-04).
-- Partial payments and unpaid invoices. Choose boleta or factura in the POS or when converting a repair ticket into a sale. Boleta is the default. A factura requires a customer with a valid RUT and a giro.
-- Print an internal comprobante or save it as a PDF through the browser. Boletas show gross prices and included IVA. Facturas show net unit prices and separate taxable net, exempt and IVA amounts. New sales retain the IVA rate used at the time of sale.
-- Managers and admins can enter an SII folio manually. The app does not connect to the SII or issue electronic tax documents.
-- Void an invoice: retail stock returns, store credit is refunded, deposits go back to the ticket. Cash/card refunds are flagged for the shop to handle.
-
-### Customers
-- Search by name, phone, email, company or Chilean RUT. Customer profiles support optional RUT and business activity (giro). Each customer shows their tickets and invoices.
-- Store credit balance (managers can adjust it).
-
-### Inventory and purchasing
-- Parts, retail products and services. SKU, barcode, category, cost, price, supplier, supplier SKU, low-stock level.
-- Low-stock alerts and full stock history with reasons, including returns to supplier (RMA).
-- Serial/IMEI numbers per item.
-- Stock count screen. CSV import.
-- Purchase orders: create, mark ordered, receive in full or in part. Receiving updates stock and cost. A supplier invoice can be recorded during receipt as a linked inventory expense with IVA credit.
-- **Reorder list and supplier search:** low-stock items with suggested quantities, a downloadable list and one-click purchase order creation. In Configuración → Proveedor, the shop can enable search and enter a supplier name and HTTPS URL with a `{query}` placeholder. Search is off by default. When enabled with a URL, the item details and reorder list show search links, and the reorder CSV includes `enlace_proveedor`. The app substitutes only the encoded supplier SKU or item name and sends no referrer. Suppliers already saved on items and purchase orders stay as entered.
-
-### Appointments
-- Two-week planner. Book, mark done, cancel. Bookings can also come from an AI assistant.
-
-### Expenses
-- Managers can record, edit and delete expenses in Gastos. The monthly view shows net, IVA, total and creditable IVA amounts, and exports the month's records as CSV.
-- Expense records include the document type, supplier, amounts in CLP and whether IVA credit and deductibility apply. Invoices show an IVA preview and allow a manual IVA amount. The REST API supports date, category and text filters.
-- In Gastos → Honorarios, managers can record fees with a live preview of withholding and net payment, review monthly totals and export CSV. Each record stores its withholding rate, so changes to the default apply to new records.
-- In Gastos → Sueldos, administrators can record the total employer cost directly or estimate it from taxable salary, non-taxable amounts and employer contributions. Advanced records store the rates and contribution breakdown. Administrators enter any withheld impuesto único by hand. The screen tracks employer costs and does not issue payslips.
-- Administrators can edit the default withholding rate, payroll parameters, tax regime, PPM and IDPC rates and opening IVA credit in Configuración → Tributario.
-
-### Reports
-- The Impuestos screen estimates monthly F29 and operating results from sales, eligible expenses, fee withholding and payroll withholding. It uses the shop's time zone for sales and carries unused IVA credit forward in whole pesos. The purchase totals cover expenses eligible for IVA credit.
-- The annual view combines 12 monthly results and estimates taxable income, IDPC and the balance after accumulated PPM using the configured regime and rates. It can export CSV. Managers can also query these estimates via REST or the read-only MCP tool `tax_summary`.
-- The app produces reference estimates. Tax filings and payments are handled through the SII.
-- Gross and net sales revenue, gross profit, IVA collected, cost of goods, outstanding balances, deposits held, and inventory value. Repair profitability and technician commissions use revenue excluding IVA.
-- Daily sales, payments by method, top devices, top sellers.
-- **Profit by repair type:** jobs, revenue, parts cost, profit, profit per job, margin.
-- **Technicians:** tickets closed, hours logged, revenue, profit, revenue per hour, commission.
-- Any date range, in the shop's time zone. CSV export.
-
-### Team
-- Unlimited users. Roles:
-  - **tech:** tickets, customers, POS, appointments.
-  - **manager:** adds inventory, purchasing, reports, voids, store credit.
-  - **admin:** adds settings, users, API keys, webhooks.
-- Commission % per technician, based on profit or on revenue.
-- Clock in / clock out.
-
-### AI assistants (Claude and ChatGPT)
-OpenRepairPOS includes an MCP server, the standard way AI assistants connect to apps. Once connected, the shop can work by chat, e.g.:
-- "What's waiting for parts?"
-- "Check in an iPhone 13 screen for Maria, 713-555-0142, deposit $50 cash"
-- "Mark T-1004 ready for pickup"
-- "Book Kevin tomorrow at 3pm"
-- "¿Qué ítems tienen stock bajo? Crea una orden de compra para reponerlos."
-- "Profit by repair type this month?"
-
-**Tools available to the AI:** search, fetch, find/get/create customer, list/get/create ticket, change status, add note, add part or labor, record deposit, log repair time, quote repair (from the price list), search inventory, adjust stock, reorder list with optional supplier search links, create purchase order, create/get invoice, record payment, list/book appointments, shop report, tax summary, shop info.
-
-**How to connect:**
-1. In OpenRepairPOS: Settings → AI & API → Create key. Copy the MCP link.
-2. **Claude:** Customize → Connectors → + Add → Add custom connector → paste the link. Works on all Claude plans; the Free plan allows one custom connector. Once added, it also works in the Claude mobile apps.
-3. **ChatGPT:** turn on Developer mode, then add the link as an app. This is a beta and needs a paid plan. *Plan details vary by source; verify on OpenAI's help center before publishing a specific plan list.*
-
-**Limits:**
-- The shop must be online over HTTPS. Cloudflare installs are.
-- API keys act with **manager** rights. Shops should create one key per assistant and revoke unused keys.
-- Assistants ask for confirmation before making changes.
-- Device passcodes are never sent to the AI assistant. Internal notes are (they're staff data, and the assistant acts as staff).
-
-### Integrations
-- **Webhooks:** send events to Zapier, Make, n8n or custom code. Events: ticket created, status changed, deposit, invoice created/paid/voided, customer created, appointment booked, stock low. Optional HMAC signature.
-- **REST API:** everything the app does, with an API key.
-
-### Security and data
-- Each shop's data is in its own Cloudflare account (or on its own server). Nobody else, including the project, has access.
-- Passwords are hashed (PBKDF2). Sessions end on sign-out or password/role change. Logins are rate-limited.
-- Strict browser security policy, checks against requests from other sites, role checks on every action.
-- Reviewed before release for business-logic, security and usability bugs, plus a final independent launch review (2026-11-03). All confirmed issues were fixed and are covered by automated tests.
-
-### Runs on
-Any modern browser on a PC, Mac, tablet or phone. There's no app to install. The layout works down to phone width. The app is in English.
-
----
-
-## What we're working on (not available yet)
-
-Don't claim these as available. Public wording: **"We're working on it."** Never give dates.
-- Loyalty points and gift cards.
-- Online booking widget or repair-quote widget for the shop's website.
-- Self check-in kiosk or a separate customer-facing display (signatures are collected on the shop's own screen).
-- Device buyback / trade-in.
-- Multiple locations, stock transfers, franchise tools.
-- QuickBooks / Xero sync, Shopify / WooCommerce sync.
-- Email/SMS marketing campaigns, Google review requests.
-- AI phone receptionist.
-- Offline mode, native mobile apps.
-- Automatic updates for Cloudflare installs.
-- Multiple tax rates per sale.
-
-## Roadmap (planned, not promised)
-
-1. Update notice and one-click update for Cloudflare installs.
-2. Online booking and repair-quote widget.
-3. Loyalty points and gift cards.
-4. Kiosk / self check-in.
-5. Buyback / trade-in.
-6. Multi-location.
-7. QuickBooks / Xero export.
-
-## Wording rules for marketing
-
-- Say **"free forever"** and **"free and open source"** (owner decision 2026-11-06): OpenRepairPOS is MIT-licensed, has no paid version, and the copy a shop installs is theirs to use at no cost, permanently. Cloudflare's free plan hosts it in the shop's own account.
-- Say **"runs in your own free Cloudflare account"**. Mention that a GitHub account is also needed.
-- Say **"works with Claude and ChatGPT"** with the plan notes above. Don't claim support for other assistants unless tested.
-- **Competitors:** openrepairpos.com may name competitors anywhere on the site, including the blog (owner decision 2026-11-06). Say nothing promotional about them, compare on criteria where OpenRepairPOS truly wins, take every competitor price or limit from the vendor's own page with the date checked (evidence in `operations/research/`), never state anything false or misleading, and list what OpenRepairPOS doesn't have yet plainly.
-- Don't use competitors' logos, screenshots or wording.
-- **Independent project:** each shop chooses its own parts supplier.
-- **Zero data collection:** the app sends no analytics, usage data, owner emails or shop data to the project or anyone else (owner decision 2026-11-03). Never add telemetry without changing this file and the website first.
-- Missing features: say **"We're working on it"**, never a date.
+Al marcar **Cargar datos de ejemplo** en una instalación nueva, el asistente agrega clientes, OT, repuestos, precios y ventas. También crea cuatro gastos, un honorario y dos sueldos por mes para el mes actual y el anterior. Los ejemplos incluyen una factura de inventario vinculada a una orden de compra y un sueldo de cada modo.

@@ -697,11 +697,13 @@ Verificación de la fase 8: 26 pruebas aprobadas en Node y 26 contra Wrangler lo
 
 **Archivos:** `src/seed.js`, `README.md`, `docs/PRODUCT.md`, `AGENTS.md`, `package.json` (`description`)
 
-- [ ] **Paso 1:** `seedDemo` agrega, para el mes actual y el anterior: 4 gastos (arriendo con factura, luz con boleta, insumos con factura de inventario, uno sin documento), 1 honorario y 2 sueldos (uno simple y otro avanzado). Verifica en `npm start` con "datos de ejemplo" que Impuestos muestre números coherentes.
-- [ ] **Paso 2:** reescribe `docs/PRODUCT.md` en español con lo que la app hace **hoy** (incluye boleta/factura sin SII, gastos, honorarios, sueldos e impuestos estimados) y quita las menciones a Parts4Cells y el texto de marketing que no aplique. Actualiza `Version described` y `Last checked against the code`.
-- [ ] **Paso 3:** `README.md` en español: qué es, cómo correrlo en local (`npm install`, `npm start`), cómo correr los tests y el aviso de que no se conecta al SII. Quita o cambia el botón "Deploy to Cloudflare" que apunta al repo original (la Fase 10 explica el despliegue).
-- [ ] **Paso 4:** revisa `AGENTS.md` (tabla Layout con los archivos nuevos: `src/chile.js`, `src/rut.js`, `src/finance.js`, `public/finanzas.js`).
-- [ ] **Paso 5:** `npm test` PASS. Commit `docs: documentación y datos de ejemplo para Chile`.
+- [x] **Paso 1:** `seedDemo` agrega, para el mes actual y el anterior: 4 gastos (arriendo con factura, luz con boleta, insumos con factura de inventario, uno sin documento), 1 honorario y 2 sueldos (uno simple y otro avanzado). Verifica en `npm start` con "datos de ejemplo" que Impuestos muestre números coherentes.
+- [x] **Paso 2:** reescribe `docs/PRODUCT.md` en español con lo que la app hace **hoy** (incluye boleta/factura sin SII, gastos, honorarios, sueldos e impuestos estimados) y quita las menciones a Parts4Cells y el texto de marketing que no aplique. Actualiza `Version described` y `Last checked against the code`.
+- [x] **Paso 3:** `README.md` en español: qué es, cómo correrlo en local (`npm install`, `npm start`), cómo correr los tests y el aviso de que no se conecta al SII. Quita o cambia el botón "Deploy to Cloudflare" que apunta al repo original (la Fase 10 explica el despliegue).
+- [x] **Paso 4:** revisa `AGENTS.md` (tabla Layout con los archivos nuevos: `src/chile.js`, `src/rut.js`, `src/finance.js`, `public/finanzas.js`).
+- [x] **Paso 5:** `npm test` PASS. Commit `docs: documentación y datos de ejemplo para Chile`.
+
+Verificación de la fase 9: 27 pruebas aprobadas en Node y 27 contra Wrangler local. Se comprobó la carga de ejemplo en ambos runtimes y, en Chrome, los registros y totales del mes actual y del anterior.
 
 ---
 
