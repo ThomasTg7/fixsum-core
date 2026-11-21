@@ -871,14 +871,37 @@ function ticketInvoicePreview(id) {
 }
 
 const cleanFolio = (folio) => String(folio ?? '').trim().slice(0, 20);
-function createInvoice({ customer_id = null, ticket_id = null, lines = [], discount = 0, notes = '', payments = [], doc_type = 'boleta', folio = '', expected_balance }, actor) {
+function invoiceOperation(operationId, actor, request) {
+  if (operationId === undefined) return null;
+  if (typeof operationId !== 'string' || !/^[a-zA-Z0-9_-]{16,80}$/.test(operationId)) {
+    throw new AppError('Identificador de operación inválido');
+  }
+  // SQLite can reuse the numeric ID of a revoked key.
+  const owner = actor?.api_key_id ? `key:${actor.api_key_fingerprint}` : `user:${actor?.id}`;
+  const canonical = JSON.stringify(request, (_key, value) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+    return Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]]));
+  });
+  return { owner, id: operationId, hash: crypto.createHash('sha256').update(canonical).digest('hex') };
+}
+function createInvoice({ customer_id = null, ticket_id = null, lines = [], discount = 0, notes = '', payments = [], doc_type = 'boleta', folio = '', expected_balance, operation_id }, actor) {
   if (doc_type !== 'boleta' && doc_type !== 'factura') throw new AppError('Tipo de documento debe ser boleta o factura');
   if (ticket_id && actor?.api_key_id && !allowed(actor, 'tickets:write')) {
     throw new AppError('La llave no tiene permiso para vincular la venta a una OT', 403);
   }
+  const operation = invoiceOperation(operation_id, actor, {
+    customer_id, ticket_id, lines, discount, notes, payments, doc_type, folio, expected_balance,
+  });
   const s = getSettings();
   const taxRate = Number(s.tax_rate) || 0;
   return tx(() => {
+    if (operation) {
+      const previous = get('SELECT request_hash, invoice_id FROM invoice_operations WHERE actor = ? AND operation_id = ?', operation.owner, operation.id);
+      if (previous) {
+        if (previous.request_hash !== operation.hash) throw new AppError('El identificador ya se usó en una venta con otros datos', 409);
+        return getInvoice(previous.invoice_id);
+      }
+    }
     if (!Array.isArray(lines)) throw new AppError('Ingresa una lista de ítems');
     if (!Array.isArray(payments) || payments.some((p) => !p || typeof p !== 'object' || Array.isArray(p))) throw new AppError('Ingresa una lista de pagos válida');
     // Lines sent by a client are always retail lines: only the ticket's own parts may skip the stock deduction.
@@ -945,6 +968,10 @@ function createInvoice({ customer_id = null, ticket_id = null, lines = [], disco
     audit(actor?.name, 'invoice.create', number);
     const inv = getInvoice(id);
     emit('invoice.created', { id: inv.id, number: inv.number, total: inv.total, doc_type: inv.doc_type });
+    if (operation) {
+      run('INSERT INTO invoice_operations (actor, operation_id, request_hash, invoice_id) VALUES (?,?,?,?)',
+        operation.owner, operation.id, operation.hash, id);
+    }
     return inv;
   });
 }

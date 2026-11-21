@@ -148,6 +148,7 @@ function buildServer(actor) {
   tool('create_invoice', 'Crear venta', 'Crea una boleta o factura interna desde una OT, con líneas ingresadas a mano o ambas opciones. Para factura, el cliente necesita RUT y giro. Confirma antes de crearla.',
     { ticket_id: z.number().int().optional(), customer_id: z.number().int().optional(), discount: z.number().default(0),
       doc_type: z.enum(['boleta', 'factura']).default('boleta'), folio: z.string().optional(),
+      operation_id: z.string().optional().describe('Identificador único de 16 a 80 caracteres (letras, números, guion o guion bajo). Repite el mismo identificador y los mismos datos al reintentar.'),
       lines: z.array(z.object({ item_id: z.number().int().optional(), description: z.string().optional(), qty: z.number().default(1), unit_price: z.number().optional(), taxable: z.boolean().optional() })).default([]) },
     WRITE, (a) => S.createInvoice(a, actor));
   tool('get_invoice', 'Consultar venta', 'Muestra las líneas de la venta, los pagos y el saldo pendiente. Acepta el identificador o el número.',

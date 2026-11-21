@@ -62,6 +62,8 @@ En honorarios, $100.000 brutos con retención del receptor dan $15.250 retenidos
 
 ## Plan de salida
 
+**Avance del 21 de noviembre de 2026.** El POS permite recuperar una venta de mesón si se interrumpe la respuesta. La venta, el pago incluido y el movimiento de stock se guardan junto con el identificador del intento. REST y MCP aceptan ese identificador al crear ventas. Siguen pendientes los reintentos de pagos parciales ingresados por separado y de abonos a una OT.
+
 | Etapa y responsable propuesto | Trabajo y criterio de aceptación |
 |---|---|
 | 1. Candidato reproducible · desarrollo | Preparar un commit de lanzamiento que incluya los módulos hoy sin seguimiento. Instalar desde un clon limpio con lockfile. Repetir HTTP, MCP y las regresiones anteriores en Node y Wrangler con datos ficticios. Construir la imagen desde ese mismo commit. Registrar versión, resultado y pasos de reversión. |

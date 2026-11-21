@@ -280,6 +280,15 @@ const MIGRATIONS = [
   `
   ALTER TABLE payments ADD COLUMN allocation_released_at TEXT;
   `,
+  `
+  CREATE TABLE invoice_operations (
+    actor TEXT NOT NULL,
+    operation_id TEXT NOT NULL,
+    request_hash TEXT NOT NULL,
+    invoice_id INTEGER NOT NULL REFERENCES invoices(id),
+    PRIMARY KEY (actor, operation_id)
+  );
+  `,
 ];
 
 function migrate() {

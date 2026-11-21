@@ -41,6 +41,7 @@ En **Configuración → Taller** se registran la razón social, el RUT, el giro 
 ## Ventas, inventario y compras
 
 - Punto de venta con búsqueda, lectura de códigos de barras, cantidades, descuentos, vuelto y registro de pagos. Se pueden guardar ventas impagas o con pagos parciales.
+- Si se interrumpe la respuesta al guardar una venta de mesón, el punto de venta permite reintentar el mismo registro mientras la pestaña siga abierta y sin recargar. El reintento recupera la venta guardada sin duplicar el pago ni descontar stock de nuevo. Las integraciones REST y MCP pueden enviar un `operation_id` de 16 a 80 caracteres (letras, números, guion o guion bajo) y repetirlo con los mismos datos y la misma llave.
 - En el celular, el catálogo y el carro tienen vistas propias. Al cobrar, el formulario muestra el total, el medio de pago y el vuelto para pagos en efectivo.
 - Boleta o factura interna desde el POS o una OT. La boleta es la opción inicial. Para una factura se requiere un cliente con RUT válido y giro. El comprobante de boleta muestra precios con IVA incluido. El de factura muestra precios unitarios netos, neto afecto, exento, IVA y total. Encargados y administradores pueden anotar el folio SII.
 - Inventario de repuestos, productos y servicios con SKU, códigos de barras, costos netos, stock bajo, historial de movimientos, series, conteos e importación CSV. La lista de precios puede vincular una reparación a un repuesto.

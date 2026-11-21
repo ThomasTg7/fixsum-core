@@ -158,6 +158,54 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     assert.equal((await call('GET', `/api/items/${part.id}`)).body.stock, 2);
   });
 
+  await t.test('POS: retrying a sale records one invoice, payment and stock deduction', async () => {
+    const { body: item } = await call('POST', '/api/items', { name: 'Repuesto para reintentos', price: 11900, stock: 5 });
+    const sale = {
+      operation_id: 'pos-retry-test-0001',
+      lines: [{ item_id: item.id, qty: 1 }],
+      payments: [{ method: 'card', reference: 'Ensayo' }],
+    };
+    const countInvoices = async () => (await call('GET', '/api/invoices')).body.length;
+    const before = await countInvoices();
+
+    const original = await fetch(base + '/api/invoices', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify(sale),
+    });
+    assert.equal(original.status, 200);
+    await original.body.cancel(); // The terminal never receives the invoice ID.
+
+    const [retry, simultaneous] = await Promise.all([
+      call('POST', '/api/invoices', sale),
+      call('POST', '/api/invoices', { ...sale, lines: [{ qty: 1, item_id: item.id }] }),
+    ]);
+    assert.equal(retry.status, 200);
+    assert.equal(simultaneous.status, 200);
+    assert.equal(retry.body.id, simultaneous.body.id);
+    assert.equal(await countInvoices(), before + 1);
+    assert.equal(retry.body.payments.length, 1);
+    assert.equal(retry.body.paid, 11900);
+    assert.equal((await call('GET', `/api/items/${item.id}`)).body.stock, 4);
+
+    const changed = await call('POST', '/api/invoices', { ...sale, payments: [] });
+    assert.equal(changed.status, 409);
+    assert.equal(await countInvoices(), before + 1);
+
+    const secondSale = { ...sale, operation_id: 'pos-retry-test-0002' };
+    const rejected = await call('POST', '/api/invoices', { ...secondSale, payments: [{ amount: 99999 }] });
+    assert.equal(rejected.status, 400);
+    assert.equal((await call('GET', `/api/items/${item.id}`)).body.stock, 4);
+    const [second, secondRetry] = await Promise.all([
+      call('POST', '/api/invoices', secondSale),
+      call('POST', '/api/invoices', secondSale),
+    ]);
+    assert.equal(second.status, 200);
+    assert.equal(secondRetry.status, 200);
+    assert.equal(secondRetry.body.id, second.body.id);
+    assert.notEqual(second.body.id, retry.body.id);
+    assert.equal(await countInvoices(), before + 2);
+    assert.equal((await call('GET', `/api/items/${item.id}`)).body.stock, 3);
+  });
+
   await t.test('purchase order receive adds stock', async () => {
     const po = (await call('POST', '/api/purchase-orders', { supplier: 'Repuestos Centro', lines: [{ item_id: part.id, qty: 5 }] })).body;
     const rec = (await call('POST', `/api/purchase-orders/${po.id}/receive`, {})).body;
@@ -1013,13 +1061,17 @@ test('chile: boleta y factura', async () => {
   const key = (await call('POST', '/api/api-keys', { name: 'prueba de facturas', profile: 'operate' })).body.key;
   const client = new Client({ name: 'test', version: '1' });
   try {
-  await client.connect(mcpTransport(key));
+    await client.connect(mcpTransport(key));
     const customer = await client.callTool({ name: 'create_customer', arguments: { first_name: 'MCP', rut: '12.345.678-5', giro: 'Reparación' } });
     assert.equal(customer.structuredContent?.rut, '12345678-5');
-    const invoice = await client.callTool({ name: 'create_invoice', arguments: {
+    const args = {
       customer_id: customer.structuredContent.id, doc_type: 'factura', folio: ' 0005 ', lines: simpleLines,
-    } });
+      operation_id: 'mcp-invoice-test-0001',
+    };
+    const invoice = await client.callTool({ name: 'create_invoice', arguments: args });
     assert.deepEqual([invoice.structuredContent?.doc_type, invoice.structuredContent?.folio], ['factura', '0005']);
+    const replay = await client.callTool({ name: 'create_invoice', arguments: args });
+    assert.equal(replay.structuredContent?.id, invoice.structuredContent.id);
   } finally {
     await client.close();
   }

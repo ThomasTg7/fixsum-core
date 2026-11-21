@@ -71,8 +71,8 @@ const LABELS = {
 };
 const label = (group, value) => group && Object.hasOwn(LABELS[group], value) ? LABELS[group][value] : value;
 
-async function api(method, url, body) {
-  const r = await fetch('/api' + url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+async function api(method, url, body, signal) {
+  const r = await fetch('/api' + url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined, signal });
   const data = await r.json().catch(() => ({}));
   if (r.status === 401 && !url.startsWith('/login') && !url.startsWith('/setup')) {
     ME = null;
@@ -80,7 +80,10 @@ async function api(method, url, body) {
     else boot();
     throw new Error('Sesión cerrada');
   }
-  if (!r.ok) throw new Error(data.error || `Error en la solicitud (${r.status})`);
+  if (!r.ok) {
+    const message = typeof data?.error === 'string' && data.error;
+    throw Object.assign(new Error(message || `Error en la solicitud (${r.status})`), { status: message ? r.status : undefined });
+  }
   return data;
 }
 const GET = (u) => api('GET', u);
@@ -223,8 +226,9 @@ document.addEventListener('click', (e) => {
   if (a.dataset.action === 'retry-boot') boot();
   if (a.dataset.action === 'clock') toggleClock(e);
 });
+const pendingPosSales = new Map();
 window.addEventListener('beforeunload', (e) => {
-  if (!$('dialog[open][data-dirty="1"], #tf[data-dirty="1"]')) return;
+  if (!pendingPosSales.size && !$('dialog[open][data-dirty="1"], #tf[data-dirty="1"]')) return;
   e.preventDefault();
   e.returnValue = '';
 });
@@ -1377,7 +1381,8 @@ function netPrice(grossPrice, taxable, ratePct) {
 }
 
 async function pagePOS(el) {
-  const cart = []; let customer = null; let discount = 0; let saving = false;
+  const userId = ME.id;
+  const cart = []; let customer = null; let discount = 0;
   const items = await GET('/items');
   if (!el.isConnected) return;
   el.innerHTML = pageTop('Punto de venta') + `<div class="pos-workspace" data-pos-view="catalog">
@@ -1422,6 +1427,16 @@ async function pagePOS(el) {
   // Inputs update the cart and totals on every keystroke without rebuilding the buttons,
   // so a click on checkout right after typing is never lost.
   const draw = () => {
+    const pending = pendingPosSales.get(userId);
+    $$('.pos-catalog, [name=doc_type], #cust', el).forEach((control) => { control.inert = !!pending; });
+    if (pending) {
+      $('#cart', el).innerHTML = pending.sending
+        ? '<p role="status">Guardando la venta…</p>'
+        : '<p role="status">No se pudo confirmar si la venta quedó guardada. Reintenta el registro antes de volver a cobrar.</p><button class="btn primary" id="retry-sale">Reintentar registro</button>';
+      const retry = $('#retry-sale', el);
+      if (retry) retry.onclick = act(() => submitSale(pending));
+      return;
+    }
     $('#cart').innerHTML = cart.length ? `<div class="cart-lines">${cart.map((l, i) => `<div class="cart-line"><strong>${esc(l.description)}</strong><button class="btn icon-btn danger" data-x="${i}" aria-label="Quitar ${esc(l.description)}">${icon('close')}</button><label>Cantidad<input type="number" min="1" step="1" inputmode="numeric" value="${esc(l.qty)}" data-q="${i}"></label>${field('Precio unitario (CLP)', peso('unit_price', l.unit_price, `min="0" data-p="${i}"`))}</div>`).join('')}</div>
       ${field('Descuento (CLP)', peso('discount', discount || '', 'min="0" id="disc" placeholder="0"'))}
       <table class="totals" id="tot"></table>
@@ -1437,19 +1452,54 @@ async function pagePOS(el) {
     if ($('#checkout', el)) $('#checkout', el).onclick = checkout;
   };
   async function saveSale(payments) {
-    if (saving || !el.isConnected) return;
+    if (pendingPosSales.has(userId) || !el.isConnected) return;
     if (!$$('[data-clp]', el).every((input) => input.reportValidity())) return;
-    const lines = cart.filter((l) => l.qty > 0);
+    const lines = cart.filter((l) => l.qty > 0).map((line) => ({ ...line }));
     if (!lines.length) throw new Error('Agrega al menos un ítem con cantidad mayor a cero');
-    saving = true;
+    const operation_id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+    const body = { operation_id, customer_id: customer?.id || null, doc_type: $('[name=doc_type]', el).value, lines, discount, payments };
+    await submitSale({ body, sending: false });
+  }
+  async function submitSale(pending) {
+    if (pending.sending || ME?.id !== userId) return;
+    const onPos = () => ME?.id === userId && location.hash.split('?')[0] === '#/pos';
+    pending.sending = true;
+    pendingPosSales.set(userId, pending);
+    draw();
+    let inv;
     try {
-      const inv = await POST('/invoices', { customer_id: customer?.id || null, doc_type: $('[name=doc_type]', el).value, lines, discount, payments });
-      if (el.isConnected) { closeModal(); location.hash = '#/invoices/' + inv.id; }
-      toast('Venta ' + inv.number + ' guardada');
-    } finally { saving = false; }
+      inv = await api('POST', '/invoices', pending.body, AbortSignal.timeout(15000));
+      if (!Number.isSafeInteger(inv?.id)) throw new Error('Respuesta de venta incompleta');
+    } catch (error) {
+      pending.sending = false;
+      if ([400, 404, 409].includes(error.status)) {
+        pendingPosSales.delete(userId);
+        if (el.isConnected) draw();
+        else if (onPos()) route();
+        throw error;
+      }
+      if (onPos()) {
+        if (el.isConnected) {
+          if ($('#checkout-form')) closeModal();
+          showPendingSale();
+          $('#retry-sale', el)?.focus();
+        } else {
+          route();
+        }
+      }
+      return;
+    }
+    pendingPosSales.delete(userId);
+    if (ME?.id !== userId) return;
+    if (onPos()) { closeModal(); location.hash = '#/invoices/' + inv.id; }
+    toast('Venta ' + inv.number + ' guardada');
+  }
+  function showPendingSale() {
+    draw();
+    $('.pos-switch [data-pos-tab="cart"]', el).click();
   }
   function checkout() {
-    if (saving) return;
+    if (pendingPosSales.has(userId)) return;
     if (!$$('[data-clp]', el).every((input) => input.reportValidity())) return;
     const total = totals().total;
     const m = modal(`<h2>Cobrar venta</h2><div class="checkout-total"><span>Total a cobrar</span><strong>${money(total)}</strong></div><form id="checkout-form">
@@ -1479,8 +1529,12 @@ async function pagePOS(el) {
   const search = $('#q', el);
   search.oninput = tiles;
   search.onkeydown = (e) => { if (e.key === 'Enter') { const code = e.target.value.trim(); const hit = code && items.find((i) => i.barcode === code || i.sku === code); if (hit) { add(hit); e.target.value = ''; tiles(); } } };
-  showCust(null); tiles(); draw();
-  if (!mobileNav.matches) search.focus({ preventScroll: true });
+  showCust(null); tiles();
+  if (pendingPosSales.has(userId)) showPendingSale();
+  else {
+    draw();
+    if (!mobileNav.matches) search.focus({ preventScroll: true });
+  }
 }
 
 // ------------------------------------------------------------------ invoices
