@@ -1,13 +1,13 @@
-# OpenRepairPOS Chile
+# Fixsum Chile
 
-OpenRepairPOS es software libre para servicios técnicos. Permite recepcionar equipos, seguir órdenes de trabajo (OT), vender en el punto de venta, controlar inventario y compras, y revisar las finanzas del taller. La interfaz y el seguimiento al cliente están en español de Chile.
+Fixsum es software libre para servicios técnicos. Permite recepcionar equipos, seguir órdenes de trabajo (OT), vender en el punto de venta, controlar inventario y compras, y revisar las finanzas del taller. La interfaz y el seguimiento al cliente están en español de Chile.
 
 - **Operación del taller** — clientes y equipos, OT con abonos y garantías, agenda, lista de precios y enlaces de seguimiento.
 - **Ventas y compras** — boleta o factura interna, pagos parciales, inventario, órdenes de compra y búsqueda de repuestos configurable.
 - **Finanzas** — gastos, honorarios, sueldos, estimación mensual del F29 y estimación anual de renta. Los montos se muestran en pesos chilenos enteros.
 - **Integraciones** — API REST, servidor MCP y webhooks configurables.
 
-Las boletas y facturas impresas son comprobantes internos. **OpenRepairPOS no se conecta al SII.** Los folios se anotan manualmente y las estimaciones tributarias son referenciales.
+Las boletas y facturas impresas son comprobantes internos. **Fixsum no se conecta al SII.** Los folios se anotan manualmente y las estimaciones tributarias son referenciales.
 
 ## Ejecutar en local
 
@@ -15,12 +15,20 @@ Necesitas Node.js 22.5 o superior y npm. Ejecuta estos comandos desde la carpeta
 
 ```bash
 npm install
-npm start
+node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 ```
 
-Abre [http://localhost:3000](http://localhost:3000) y crea la cuenta de administrador. Si quieres explorar la aplicación, marca **Cargar datos de ejemplo** al configurar una instalación de prueba. Los datos incluyen OT y ventas, más gastos, honorarios y sueldos del mes actual y del anterior. Abre **Gastos** e **Impuestos** para revisar ambos períodos.
+Copia `.env.example` a `.env` y guarda el código generado en `SETUP_CODE`. Ejecuta `node --env-file=.env server.js` y abre [http://localhost:3000](http://localhost:3000). Usa ese código para crear la primera cuenta de administrador. Termina el alta antes de compartir la URL del taller. Puedes quitar el código del entorno después del alta.
 
-En Node.js la base de datos SQLite queda en `./data`. Para conservar una copia local, detén el servidor y respalda esa carpeta.
+Con Docker, configura el mismo archivo `.env` y ejecuta `docker compose up --build -d`. El puerto se publica en `127.0.0.1`. Si necesitas abrirlo en otra interfaz, configura `FIXSUM_BIND` y habilita HTTPS en el proxy. Si antes publicaste imágenes del taller, revisa su inventario e historial y rota las credenciales que pudieran haberse incluido.
+
+Para explorar la aplicación, marca **Cargar datos de ejemplo** al configurar una instalación de prueba. Los datos incluyen OT y ventas, más gastos, honorarios y sueldos del mes actual y del anterior. Abre **Gastos** e **Impuestos** para revisar ambos períodos.
+
+En Node.js la base de datos SQLite queda en `./data/fixsum.db` en instalaciones nuevas. Las instalaciones existentes siguen abriendo su archivo anterior. Para conservar una copia local, detén el servidor y respalda la carpeta `./data`.
+
+## Probar la vitrina y el taller demo
+
+Ejecuta `npm run demo` y abre [http://127.0.0.1:3100](http://127.0.0.1:3100). Desde la portada puedes cotizar una reparación, ver una orden de ejemplo y entrar al taller como encargado sin credenciales. El taller usa datos ficticios en memoria y cada navegador tiene su propia sesión de 30 minutos.
 
 ## Ejecutar las pruebas
 
@@ -30,7 +38,14 @@ La suite levanta una instancia temporal de Node.js y prueba la API y las herrami
 npm test
 ```
 
-Para probar el runtime de Cloudflare local, inicia Wrangler con una carpeta de almacenamiento de prueba nueva.
+Si el entorno no permite conexiones a localhost, puedes ejecutar el mismo handler de Node por medio de solicitudes en memoria con `TEST_IN_PROCESS=1`.
+
+Para probar el runtime de Cloudflare local, crea un archivo `.dev.vars` local con estas credenciales ficticias y usa una carpeta de almacenamiento de prueba nueva. Si ya usas el archivo, conserva su contenido y haz la prueba en una copia aislada.
+
+```dotenv
+SETUP_CODE=fixsum-prueba-inicial-1234567890
+DEVICE_PASSCODE_KEYS=test:1717171717171717171717171717171717171717171717171717171717171717
+```
 
 ```bash
 npm run cf:dev -- --persist-to .wrangler-test
@@ -50,14 +65,30 @@ npm test
 Remove-Item Env:TEST_URL
 ```
 
+Si configuraste otro código de prueba, pasa el mismo valor en `TEST_SETUP_CODE` al ejecutar la suite.
+
 ## API y MCP
 
-En **Configuración → IA y API**, un administrador puede crear y revocar llaves. La API REST acepta `Authorization: Bearer <llave>` y MCP usa Streamable HTTP en `/mcp`. Las llaves tienen permisos de encargado. Un cliente MCP remoto necesita que la instancia sea accesible por HTTPS.
+En **Configuración → IA y API**, un administrador puede crear y revocar llaves. La API REST y MCP usan `Authorization: Bearer <llave>`. El cliente MCP requiere Streamable HTTP en `/mcp` y la posibilidad de enviar el encabezado. Usa HTTPS para conexiones remotas.
+
+Las llaves nuevas son de solo lectura por defecto. El perfil operativo habilita las operaciones de integración de lectura y escritura. El perfil personalizado permite seleccionar permisos por área en la interfaz o enviar una lista `scopes` a `POST /api/api-keys` con la sesión de administrador. Usa `área:read` y `área:write` según la operación. Las áreas son `tickets`, `customers`, `inventory`, `prices`, `sales`, `purchases`, `appointments`, `reports`, `finance` y `shop`. Las áreas `reports` y `shop` admiten solo lectura. Las funciones de personal, configuración y acceso a claves de equipos requieren sesión humana.
+
+Las llaves anteriores pasan a solo lectura. Si alguna se usó en una URL, crea una llave nueva con los permisos necesarios, configura el encabezado y revoca la anterior. La compatibilidad temporal para clientes existentes se configura con `MCP_LEGACY_URL_UNTIL` como fecha UTC en formato ISO 8601. Usa un plazo corto y retira esa variable cuando completes el cambio. Las llaves nuevas usan el encabezado.
 
 Las rutas están en [src/api.js](src/api.js). La herramienta MCP `tax_summary` consulta las estimaciones tributarias por mes o año.
 
+## Claves de equipos y respaldos
+
+Para guardar claves de desbloqueo, genera 32 bytes aleatorios con el mismo comando que para el código inicial y configura `DEVICE_PASSCODE_KEYS` como `identificador:64_dígitos_hexadecimales`. Usa un secreto distinto del código inicial y guarda una copia del llavero fuera del respaldo SQLite. Restringe cada copia a quien corresponda en el taller. En Workers configura el llavero como secreto.
+
+Tras actualizar una instalación anterior, guarda un respaldo consistente antes de migrar claves. En Node o Docker, detén la instancia y copia el directorio de datos completo para conservar también los archivos auxiliares de SQLite. Restaura la copia en un directorio nuevo. En Workers, verifica primero el punto de recuperación disponible del Durable Object y ensaya la recuperación con un taller de prueba. Usa el llavero de la fecha de ese respaldo y verifica que puedas entrar y abrir órdenes conocidas.
+
+Luego abre **Configuración → Claves de equipos → Ver impacto**. Revisa los recuentos y confirma la restauración de prueba para aplicar. Las claves activas antiguas pasan al almacenamiento cifrado y las de OT cerradas se quitan de los registros activos. Las copias antiguas, respaldos y archivos históricos de SQLite pueden conservar datos previos. Aplica la política de conservación del taller a esas copias.
+
+Para rotar el llavero, agrega la nueva llave al comienzo, seguida de una coma y las llaves anteriores. Repite la vista previa y la confirmación con un respaldo restaurado. Cuando el recuento de rotación llegue a cero, puedes retirar las llaves anteriores del entorno activo. Conserva aparte las llaves asociadas a respaldos que aún debas poder restaurar.
+
 ## Cloudflare y licencia
 
-El repositorio incluye una configuración para Workers con Durable Objects. El despliegue desde una copia propia del repositorio está descrito en la [Fase 10 del plan](docs/PLAN-CHILE.md#fase-10--verificación-en-cloudflare).
+El repositorio incluye una configuración para Workers con Durable Objects. Agrega `SETUP_CODE` como secreto del Worker antes de abrir el asistente. Puedes configurarlo desde el panel de Cloudflare o con `npx wrangler secret put SETUP_CODE`. Para actualizar una instalación que ya tiene datos en Cloudflare, usa el nombre de su Worker actual para conservar el mismo almacenamiento. El despliegue desde una copia propia del repositorio está descrito en la [Fase 10 del plan](docs/PLAN-CHILE.md#fase-10--verificación-en-cloudflare).
 
-Consulta la [documentación de producto](docs/PRODUCT.md) para ver el alcance de las funciones. OpenRepairPOS se distribuye bajo la [licencia MIT](LICENSE).
+Consulta la [documentación de producto](docs/PRODUCT.md) para ver el alcance de las funciones. Fixsum se distribuye bajo la [licencia MIT](LICENSE).

@@ -1,31 +1,40 @@
 #!/usr/bin/env node
-// OpenRepairPOS on Node.js (self-hosting / Docker). Start with: npm start
+// Fixsum on Node.js (self-hosting / Docker). Start with: npm start
 // For the one-click Cloudflare version see src/worker.js and wrangler.jsonc.
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const { randomBytes } = require('node:crypto');
 const { setDriver, migrate } = require('./src/db');
-const { nodeDriver } = require('./src/drivers/node');
+const { nodeDriver, shopDatabaseFile } = require('./src/drivers/node');
 
-const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
-setDriver(nodeDriver(process.env.DB_FILE || path.join(DATA_DIR, 'openrepairpos.db')));
-migrate();
-
+const demo = process.argv.includes('--demo');
+if (demo) {
+  process.env.SESSION_SECRET = randomBytes(32).toString('hex');
+  delete process.env.DEVICE_PASSCODE_KEYS;
+}
 const { handle } = require('./src/app');
 const notify = require('./src/notify');
+const requestHandler = demo ? require('./src/demo').createDemoHandler(handle) : handle;
+if (!demo) {
+  const dataDir = process.env.DATA_DIR || path.join(__dirname, 'data');
+  setDriver(nodeDriver(shopDatabaseFile(dataDir)));
+  migrate();
+}
 
 // Optional SMTP email (Node only — on Cloudflare use RESEND_API_KEY instead).
-if (process.env.SMTP_HOST) {
+if (!demo && process.env.SMTP_HOST) {
   const nodemailer = require('nodemailer');
   const t = nodemailer.createTransport({
     host: process.env.SMTP_HOST, port: Number(process.env.SMTP_PORT || 587), secure: Number(process.env.SMTP_PORT) === 465,
+    connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 10000,
     auth: process.env.SMTP_USER ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS } : undefined,
   });
-  notify.setSmtp(({ to, subject, text }) => t.sendMail({ from: process.env.SMTP_FROM || process.env.SMTP_USER, to, subject, text }));
+  notify.setSmtp(({ to, subject, text, id }) => t.sendMail({ from: process.env.SMTP_FROM || process.env.SMTP_USER, to: { name: '', address: to }, subject, text, messageId: `<${id}@fixsum.local>` }));
 }
 
 const PUBLIC = path.join(__dirname, 'public');
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.json': 'application/json', '.webmanifest': 'application/manifest+json' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.json': 'application/json', '.webmanifest': 'application/manifest+json' };
 async function serveAsset(pathname) {
   let decoded; try { decoded = decodeURIComponent(pathname); } catch { return new Response('Bad request', { status: 400 }); }
   const file = path.join(PUBLIC, path.normalize(decoded).replace(/^(\.\.[/\\])+/, ''));
@@ -61,8 +70,10 @@ const server = http.createServer(async (req, res) => {
     const body = chunks.length && !['GET', 'HEAD'].includes(req.method) ? Buffer.concat(chunks) : undefined;
     const headers = new Headers();
     for (const [k, v] of Object.entries(req.headers)) headers.set(k, Array.isArray(v) ? v.join(', ') : v);
-    const response = await handle(new Request(url, { method: req.method, headers, body }), serveAsset, ip);
-    res.writeHead(response.status, Object.fromEntries(response.headers));
+    const response = await requestHandler(new Request(url, { method: req.method, headers, body }), serveAsset, ip);
+    const outgoing = Object.fromEntries(response.headers);
+    if (response.headers.has('set-cookie')) outgoing['set-cookie'] = response.headers.getSetCookie();
+    res.writeHead(response.status, outgoing);
     res.end(Buffer.from(await response.arrayBuffer()));
   } catch (e) {
     console.error(e);
@@ -71,11 +82,15 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-const PORT = Number(process.env.PORT || 3000);
+const PORT = Number(process.env.PORT || (demo ? 3100 : 3000));
 if (require.main === module) {
-  server.listen(PORT, process.env.HOST || '0.0.0.0', () => {
-    console.log(`OpenRepairPOS running at http://localhost:${PORT}`);
-    console.log(`MCP endpoint:            http://localhost:${PORT}/mcp`);
+  if (!demo) {
+    notify.background(notify.drain());
+    setInterval(() => notify.background(notify.drain()), 30000).unref();
+  }
+  server.listen(PORT, process.env.HOST || (demo ? '127.0.0.1' : '0.0.0.0'), () => {
+    console.log(demo ? `Demo Fixsum en http://127.0.0.1:${server.address().port}` : `Fixsum running at http://localhost:${server.address().port}`);
+    if (!demo) console.log(`MCP endpoint:            http://localhost:${server.address().port}/mcp`);
   });
 }
 module.exports = server;

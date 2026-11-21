@@ -1,17 +1,18 @@
 {
-  "name": "openrepairpos",
+  "name": "fixsum",
   "version": "0.5.0",
   "description": "Software libre de órdenes de trabajo, punto de venta, inventario y finanzas para servicios técnicos en Chile, con servidor MCP.",
   "main": "server.js",
   "scripts": {
     "start": "node --no-warnings server.js",
+    "demo": "node --no-warnings server.js --demo",
     "dev": "node --no-warnings --watch server.js",
     "seed": "node --no-warnings scripts/seed.js",
     "test": "node --no-warnings --test test/*.test.js",
     "cf:dev": "wrangler dev",
     "deploy": "wrangler deploy"
   },
-  "author": "OpenRepairPOS",
+  "author": "Fixsum",
   "license": "MIT",
   "dependencies": {
     "@cfworker/json-schema": "^4.1.4",
@@ -34,10 +35,5 @@
   ],
   "devDependencies": {
     "wrangler": "^4.156.2"
-  },
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/turkert/openrepairpos.git"
-  },
-  "homepage": "https://openrepairpos.com"
+  }
 }

@@ -1,8 +1,12 @@
 'use strict';
 
 const EXPENSE_DOCUMENTS = {
-  factura: 'Factura', factura_exenta: 'Factura exenta', boleta: 'Boleta', sin_documento: 'Sin documento', otro: 'Otro',
+  factura: 'Factura afecta a IVA', factura_exenta: 'Factura exenta', factura_compra_sin_iva: 'Factura de compra sin IVA',
+  boleta: 'Boleta', sin_documento: 'Sin respaldo tributario', otro: 'Otro documento',
 };
+const PURCHASE_GROUPS = { with_credit: 'Con IVA crédito', without_credit: 'Documentadas sin IVA crédito', undocumented: 'Sin respaldo tributario' };
+const purchaseGroup = (row) => row.doc_type === 'sin_documento' ? 'undocumented' : row.iva_credit ? 'with_credit' : 'without_credit';
+const purchaseSummaryRows = (totals) => Object.entries(PURCHASE_GROUPS).map(([key, title]) => [title, totals[key] || 0]);
 
 const gastosUrl = (tab, month) => '#/gastos?' + new URLSearchParams({ tab, month });
 const financeField = (label, control) => `<label class="field">${esc(label)}${control}</label>`;
@@ -58,23 +62,29 @@ async function pageGastos(el) {
     sum.iva += e.iva;
     sum.total += e.total;
     if (e.iva_credit) sum.credit += e.iva;
+    sum[purchaseGroup(e)] += e.total;
     return sum;
-  }, { net: 0, iva: 0, total: 0, credit: 0 });
+  }, { net: 0, iva: 0, total: 0, credit: 0, with_credit: 0, without_credit: 0, undocumented: 0 });
   const buttons = '<button class="btn" id="export-gastos">Exportar CSV</button><button class="btn primary" id="new-gasto">+ Registrar gasto</button>';
-  el.innerHTML = pageTop('Gastos', buttons) + nav + `<div class="card">
+  el.innerHTML = pageTop('Gastos', buttons) + nav + `<div class="grid g3 expense-groups">${purchaseSummaryRows(totals).map(([title, value]) => `<div class="card stat"><div class="l">${title}</div><div class="n">${money(value)}</div></div>`).join('')}</div><div class="card">
     ${financeMonthInput(month)}
+    <div class="expense-filter">${field('Ver gastos por respaldo', sel('purchase_group', [['', 'Todos'], ...Object.entries(PURCHASE_GROUPS)], ''))}</div>
     ${rows.length ? `<div class="table-wrap"><table style="margin-top:10px">
       <thead><tr><th>Fecha</th><th>Categoría</th><th>Proveedor</th><th>Documento</th><th class="right">Neto</th><th class="right">IVA</th><th class="right">Total</th><th>IVA crédito</th><th>Acciones</th></tr></thead>
-      <tbody>${rows.map((e) => `<tr><td>${d(e.date)}</td><td>${esc(e.category)}${e.description ? `<div class="small muted">${esc(e.description)}</div>` : ''}</td>
-        <td>${esc(e.supplier_name || '—')}${e.po_id ? `<div class="small"><a href="#/purchase-orders/${e.po_id}">Ver OC</a></div>` : ''}</td>
+      <tbody>${rows.map((e) => `<tr data-expense-group="${purchaseGroup(e)}"><td>${d(e.date)}</td><td>${esc(e.category)}${e.description ? `<div class="small muted">${esc(e.description)}</div>` : ''}</td>
+        <td>${esc(e.supplier_name || '—')}${e.inventory_item_id ? `<div class="small"><a href="#/inventory/${e.inventory_item_id}">Ver ítem</a></div>` : e.po_id ? `<div class="small"><a href="#/purchase-orders/${e.po_id}">Ver OC</a></div>` : ''}</td>
         <td>${esc(EXPENSE_DOCUMENTS[e.doc_type])}${e.folio ? ` · ${esc(e.folio)}` : ''}</td>
         <td class="right">${money(e.net)}</td><td class="right">${money(e.iva)}</td><td class="right">${money(e.total)}</td><td>${e.iva_credit ? 'Sí' : 'No'}</td>
-        <td><div class="row"><button class="btn sm" data-edit-expense="${e.id}">Editar</button><button class="btn sm danger" data-delete-expense="${e.id}">Eliminar</button></div></td></tr>`).join('')}</tbody>
+        <td><div class="small muted">Gasto #${e.id}</div><div class="row"><button class="btn sm" data-edit-expense="${e.id}">${e.inventory_qty != null ? 'Editar respaldo' : 'Editar'}</button>${e.inventory_qty == null ? `<button class="btn sm danger" data-delete-expense="${e.id}">Eliminar</button>` : ''}</div></td></tr>`).join('')}</tbody>
       <tfoot><tr><th colspan="4" scope="row">Totales del mes</th><td class="right">${money(totals.net)}</td><td class="right">${money(totals.iva)}</td><td class="right">${money(totals.total)}</td><td>${money(totals.credit)}</td><td></td></tr></tfoot>
       </table></div>` : '<div class="empty">Aún no hay gastos este mes.</div>'}
     </div>`;
   const reload = () => pageGastos(el);
   bindFinanceMonth(el, 'gastos');
+  $('[name=purchase_group]', el).onchange = (event) => {
+    const group = event.target.value;
+    $$('[data-expense-group]', el).forEach((row) => { row.hidden = !!group && row.dataset.expenseGroup !== group; });
+  };
   $('#new-gasto', el).onclick = () => editExpense(null, month, reload);
   $('#export-gastos', el).onclick = () => exportExpenses(rows, month);
   $$('[data-edit-expense]', el).forEach((b) => {
@@ -91,6 +101,14 @@ async function pageGastos(el) {
 }
 
 function editExpense(expense, month, reload) {
+  if (expense?.inventory_qty != null) {
+    const m = modal(`<h2>Editar respaldo de la compra</h2><p class="balance-note">${esc(EXPENSE_DOCUMENTS[expense.doc_type])} · ${money(expense.total)}</p><form>
+      ${financeField('Fecha', inp('date', expense.date, 'type="date" required'))}${financeField('Proveedor', inp('supplier_name', expense.supplier_name))}
+      ${financeField('RUT del proveedor', inp('supplier_rut', formatRut(expense.supplier_rut)))}${financeField('Folio', inp('folio', expense.folio))}
+      ${financeField('Descripción', inp('description', expense.description))}<button class="btn primary">Guardar respaldo</button></form>`);
+    $('form', m).onsubmit = act(async (e) => { await PUT('/expenses/' + expense.id, form(e.target)); closeModal(); toast('Respaldo guardado'); await reload(); });
+    return;
+  }
   const type = expense?.doc_type ?? 'factura';
   const labeled = financeField;
   const m = modal(`<h2>${expense ? 'Editar gasto' : 'Registrar gasto'}</h2><form id="expense-form">
@@ -111,7 +129,7 @@ function editExpense(expense, month, reload) {
         ${labeled('IVA manual (opcional)', inp('iva', '', 'type="number" min="0" step="1"'))}
       </div>
       <p class="small muted" id="expense-iva-preview" aria-live="polite"></p>
-      <label class="check"><input type="checkbox" name="iva_credit" ${(expense?.iva_credit ?? 1) ? 'checked' : ''}> Usar IVA crédito</label>
+      <label class="check"><input type="checkbox" name="iva_credit" ${expense?.iva_credit ? 'checked' : ''}> Usar IVA crédito con respaldo</label>
     </fieldset>
     <fieldset id="expense-other" hidden disabled><legend>Monto del gasto</legend>
       ${labeled('Total', inp('total', expense?.total, 'type="number" min="1" step="1" required'))}
@@ -123,21 +141,23 @@ function editExpense(expense, month, reload) {
   const invoice = $('#expense-invoice', f);
   const other = $('#expense-other', f);
   const previewIva = () => {
-    const net = Number(f.elements.net.value);
+    const net = numberValue(f.elements.net) || 0;
     const saved = expense?.doc_type === 'factura' && net === expense.net;
-    const iva = f.elements.iva.value === '' ? (saved ? expense.iva : ivaFromNet(net)) : Number(f.elements.iva.value);
+    const iva = numberValue(f.elements.iva) ?? (saved ? expense.iva : ivaFromNet(net));
     $('#expense-iva-preview', f).textContent = 'IVA del gasto: ' + money(iva) + ' · Total: ' + money(net + iva);
   };
   const toggleAmounts = () => {
     const factura = f.elements.doc_type.value === 'factura';
     invoice.hidden = invoice.disabled = !factura;
     other.hidden = other.disabled = factura;
+    f.elements.deductible.disabled = f.elements.doc_type.value === 'sin_documento';
+    if (f.elements.deductible.disabled) f.elements.deductible.checked = false;
     if (factura) previewIva();
   };
   f.elements.doc_type.onchange = () => {
     const selected = f.elements.doc_type.value;
     f.elements.deductible.checked = expense?.doc_type === selected ? !!expense.deductible : selected !== 'sin_documento';
-    f.elements.iva_credit.checked = expense?.doc_type === selected ? !!expense.iva_credit : selected === 'factura';
+    f.elements.iva_credit.checked = expense?.doc_type === selected && !!expense.iva_credit;
     toggleAmounts();
   };
   f.elements.net.oninput = f.elements.iva.oninput = previewIva;
@@ -194,7 +214,7 @@ async function pageHonorarios(el, month, nav, hash) {
     ${rows.length ? `<div class="table-wrap"><table>
       <thead><tr><th>Fecha</th><th>Prestador</th><th>Folio</th><th class="right">Bruto</th><th class="right">Retención</th><th class="right">Líquido</th><th>Acciones</th></tr></thead>
       <tbody>${rows.map((h) => `<tr><td>${d(h.date)}</td><td>${esc(h.provider_name)}${h.description ? `<div class="small muted">${esc(h.description)}</div>` : ''}</td>
-        <td>${esc(h.folio || '—')}</td><td class="right">${money(h.gross)}</td><td class="right">${money(h.retention)} <span class="small muted">(${esc(h.retention_rate.toLocaleString('es-CL'))}%)</span></td>
+        <td>${esc(h.folio || '-')}</td><td class="right">${money(h.gross)}</td><td class="right">${h.retention_mode === 'emisor' ? `<span class="small muted">PPM del prestador ${money(h.provider_ppm)}</span>` : `${money(h.retention)} <span class="small muted">(${esc(h.retention_rate.toLocaleString('es-CL'))}%)</span>`}</td>
         <td class="right">${money(h.net_paid)}</td><td><div class="row"><button class="btn sm" data-edit-honorario="${h.id}">Editar</button>
         <button class="btn sm danger" data-delete-honorario="${h.id}">Eliminar</button></div></td></tr>`).join('')}</tbody>
       <tfoot><tr><th colspan="3" scope="row">Totales del mes</th><td class="right">${money(totals.gross)}</td><td class="right">${money(totals.retention)}</td><td class="right">${money(totals.net)}</td><td></td></tr></tfoot>
@@ -204,8 +224,8 @@ async function pageHonorarios(el, month, nav, hash) {
   bindFinanceMonth(el, 'honorarios');
   $('#new-honorario', el).onclick = () => editHonorario(null, month, reload);
   $('#export-honorarios', el).onclick = () => downloadFinanceCsv(`honorarios-${month}.csv`, [
-    ['fecha', 'prestador', 'rut', 'folio', 'descripción', 'bruto', 'tasa_retención', 'retención', 'líquido'],
-    ...rows.map((h) => [h.date, h.provider_name, formatRut(h.provider_rut), h.folio, h.description, h.gross, h.retention_rate, h.retention, h.net_paid]),
+    ['fecha', 'prestador', 'rut', 'folio', 'descripción', 'bruto', 'modalidad', 'tasa', 'retención_receptor', 'ppm_prestador', 'pago_al_prestador'],
+    ...rows.map((h) => [h.date, h.provider_name, formatRut(h.provider_rut), h.folio, h.description, h.gross, h.retention_mode, h.retention_rate, h.retention, h.provider_ppm, h.net_paid]),
   ]);
   $$('[data-edit-honorario]', el).forEach((b) => {
     b.onclick = () => editHonorario(rows.find((h) => h.id === Number(b.dataset.editHonorario)), month, reload);
@@ -228,7 +248,9 @@ function editHonorario(h, month, reload) {
       ${financeField('RUT del prestador', inp('provider_rut', formatRut(h?.provider_rut), 'placeholder="12.345.678-5"'))}
       ${financeField('Folio', inp('folio', h?.folio))}
       ${financeField('Monto bruto', inp('gross', h?.gross, 'type="number" min="1" step="1" required'))}
-      ${financeField('Retención (%)', inp('retention_rate', h?.retention_rate ?? S.honorarios_retention_rate, 'type="number" min="0" step="any" required'))}
+      ${financeField('Quién entera la retención', sel('retention_mode', [['receptor', 'Retiene el taller'], ['emisor', 'PPM a cargo del prestador']], h?.retention_mode || 'receptor'))}
+      ${financeField('Tasa excepcional (%)', inp('retention_rate', '', 'type="number" min="0" max="100" step="any"'))}
+      ${financeField('Respaldo de la excepción', inp('retention_reason', h?.retention_reason))}
     </div>
     ${financeField('Descripción', inp('description', h?.description))}
     <p id="honorario-preview" aria-live="polite"></p>
@@ -236,12 +258,24 @@ function editHonorario(h, month, reload) {
     <div class="row"><button class="btn primary">Guardar</button><button class="btn" type="button" data-action="close-modal">Cancelar</button></div>
   </form>`);
   const f = $('#honorario-form', m);
-  const preview = () => {
-    const gross = Math.round(Number(f.elements.gross.value) || 0);
-    const retention = Math.round(gross * Number(f.elements.retention_rate.value) / 100);
-    $('#honorario-preview', f).textContent = `Retención: ${money(retention)} · Líquido: ${money(gross - retention)}`;
+  let version = 0;
+  const preview = async () => {
+    const current = ++version;
+    const date = f.elements.date.value;
+    const mode = f.elements.retention_mode.value;
+    if (!date) return;
+    const gross = numberValue(f.elements.gross) || 0;
+    try {
+      const rate = numberValue(f.elements.retention_rate) ?? (date === h?.date && mode === h?.retention_mode ? h.retention_rate : (await GET('/honorarios/rate?' + new URLSearchParams({ date }))).rate);
+      if (current !== version || !f.isConnected) return;
+      const retention = Math.round(gross * rate / 100);
+      $('#honorario-preview', f).textContent = rate == null ? 'Ingresa una tasa respaldada para este año.' : mode === 'emisor'
+        ? `PPM del prestador: ${money(retention)} · Pago del taller: ${money(gross)}`
+        : `Retención del taller: ${money(retention)} · Líquido: ${money(gross - retention)}`;
+    } catch (error) { if (current === version && f.isConnected) $('#honorario-preview', f).textContent = error.message; }
   };
   f.elements.gross.oninput = f.elements.retention_rate.oninput = preview;
+  f.elements.date.onchange = f.elements.retention_mode.onchange = preview;
   preview();
   f.onsubmit = act(async () => {
     if (h) await PUT('/honorarios/' + h.id, form(f));
@@ -254,18 +288,6 @@ function editHonorario(h, month, reload) {
 
 const PAYROLL_MODES = { simple: 'Simple', avanzado: 'Avanzado' };
 const PAYROLL_CONTRACTS = { indefinido: 'Indefinido', plazo_fijo: 'Plazo fijo' };
-const PAYROLL_FIELDS = {
-  uf_value: 'Valor de la UF (CLP)',
-  tope_imponible_uf: 'Tope imponible AFP (UF)',
-  tope_cesantia_uf: 'Tope de cesantía (UF)',
-  cesantia_indefinido: 'Cesantía, contrato indefinido (%)',
-  cesantia_plazo_fijo: 'Cesantía, contrato a plazo fijo (%)',
-  aporte_empleador_pension: 'Aporte del empleador a pensión (%)',
-  sis: 'Seguro de invalidez y sobrevivencia, SIS (%)',
-  mutual_basica: 'Mutual, tasa básica (%)',
-  mutual_adicional: 'Mutual, tasa adicional (%)',
-};
-
 async function pagePayroll(el, month, nav, hash) {
   const rows = await GET('/payroll?' + new URLSearchParams({ period: month }));
   if (location.hash !== hash) return;
@@ -335,8 +357,8 @@ function editPayroll(row, month, reload) {
       <tr><th scope="row">Base AFP</th><td class="right">${money(p.base_afp)}</td></tr>
       <tr><th scope="row">Base de cesantía</th><td class="right">${money(p.base_cesantia)}</td></tr>
       <tr><th scope="row">Cesantía del empleador</th><td class="right">${money(p.cesantia_empleador)}</td></tr>
-      <tr><th scope="row">SIS</th><td class="right">${money(p.sis)}</td></tr>
-      <tr><th scope="row">Aporte a pensión</th><td class="right">${money(p.aporte_empleador)}</td></tr>
+      ${p.rates?.fapp_sis_cev_pct ? `<tr><th scope="row">Aporte a pensión (incluye ${esc(p.rates.fapp_sis_cev_pct.toLocaleString('es-CL'))}% para SIS y CEV)</th><td class="right">${money(p.aporte_empleador)}</td></tr>` : `<tr><th scope="row">SIS</th><td class="right">${money(p.sis)}</td></tr>
+      <tr><th scope="row">Aporte a pensión</th><td class="right">${money(p.aporte_empleador)}</td></tr>`}
       <tr><th scope="row">Mutual</th><td class="right">${money(p.mutual)}</td></tr>
       <tr><th scope="row">Total aportes</th><td class="right">${money(p.total_aportes)}</td></tr>
       <tr><th scope="row">Costo empresa</th><td class="right"><b>${money(p.employer_cost)}</b></td></tr>
@@ -347,13 +369,13 @@ function editPayroll(row, month, reload) {
     const version = ++previewVersion;
     if (advanced.disabled) return;
     const { gross_salary, non_taxable, contract_type } = form(advanced);
-    const payload = { mode: 'avanzado', gross_salary, non_taxable: non_taxable ?? 0, contract_type };
+    const payload = { mode: 'avanzado', period: f.elements.period.value, gross_salary, non_taxable: non_taxable ?? 0, contract_type };
     if (!gross_salary) { output.textContent = 'Ingresa el sueldo imponible para ver los aportes.'; return; }
-    if (row?.mode === 'avanzado' && ['gross_salary', 'non_taxable', 'contract_type'].every((key) => row[key] === payload[key])) {
+    if (row?.mode === 'avanzado' && ['period', 'gross_salary', 'non_taxable', 'contract_type'].every((key) => row[key] === payload[key])) {
       draw(row.breakdown);
       return;
     }
-    output.textContent = 'Calculando aportes…';
+    output.innerHTML = '<span class="loading-inline"><i class="spinner" aria-hidden="true"></i>Calculando aportes…</span>';
     timer = setTimeout(async () => {
       try {
         const breakdown = await POST('/payroll/preview', payload);
@@ -371,7 +393,7 @@ function editPayroll(row, month, reload) {
   };
   f.elements.mode.onchange = toggleMode;
   f.elements.gross_salary.oninput = f.elements.non_taxable.oninput = updatePreview;
-  f.elements.contract_type.onchange = updatePreview;
+  f.elements.contract_type.onchange = f.elements.period.onchange = updatePreview;
   toggleMode();
   f.onsubmit = act(async () => {
     const data = form(f);
@@ -399,34 +421,35 @@ const TAX_REGIMES = {
 };
 
 function pageTaxSettings(el) {
-  const numeric = (name, value) => inp(name, value, 'type="number" step="any" min="0" required');
-  el.innerHTML = `<form class="card" id="tax-settings">
-    <h2>Impuestos</h2>
-    <div class="grid g2">
-      ${financeField('Régimen tributario', sel('tax_regime', Object.entries(TAX_REGIMES), S.tax_regime))}
-      ${financeField('Tasa de PPM (%)', numeric('ppm_rate', S.ppm_rate))}
-      ${financeField('Tasa de IDPC (%)', numeric('idpc_rate', S.idpc_rate))}
-      ${financeField('Remanente inicial de IVA', inp('iva_remanente_inicial', S.iva_remanente_inicial, 'type="number" step="1" min="0" required'))}
-      ${financeField('Período tributario inicial (opcional)', inp('tax_start_period', S.tax_start_period, 'type="month"'))}
-    </div>
-    <h2>Honorarios</h2>
-    ${financeField('Retención predeterminada (%)', numeric('honorarios_retention_rate', S.honorarios_retention_rate))}
-    <h2>Aportes del empleador</h2>
-    <div class="grid g2">${Object.entries(PAYROLL_FIELDS).map(([name, label]) => financeField(label, numeric(name, S.payroll_rates[name]))).join('')}</div>
-    <p class="small muted">Valores referenciales: confírmalos con tu contador</p>
-    <p class="small muted">Valores revisados el 2026-11-17</p>
-    <button class="btn primary">Guardar</button>
-  </form>`;
-  const f = $('#tax-settings', el);
-  f.elements.tax_regime.onchange = () => {
-    const rates = S.tax_regime_defaults[f.elements.tax_regime.value];
-    f.elements.ppm_rate.value = rates.ppm_rate;
-    f.elements.idpc_rate.value = rates.idpc_rate;
-  };
-  f.onsubmit = act(async (e) => {
-    const { tax_regime, ppm_rate, idpc_rate, iva_remanente_inicial, tax_start_period, honorarios_retention_rate, ...payroll_rates } = form(e.target);
-    S = await PUT('/settings', { tax_regime, ppm_rate, idpc_rate, iva_remanente_inicial, tax_start_period, honorarios_retention_rate, payroll_rates });
-    toast('Guardado');
+  el.innerHTML = `<form class="card" id="select-fiscal-period"><h2>Parámetros por período</h2>
+    ${financeField('Año tributario comercial o mes previsional', inp('period', today().slice(0, 4), 'required placeholder="2026 o 2026-07"'))}
+    <button class="btn">Consultar período</button></form><div id="fiscal-period"></div>`;
+  const chooser = $('#select-fiscal-period', el);
+  chooser.onsubmit = act(async () => {
+    const period = chooser.elements.period.value.trim();
+    if (!/^[1-9]\d{3}(-(0[1-9]|1[0-2]))?$/.test(period)) throw new Error('Ingresa el año (AAAA) o el mes (AAAA-MM)');
+    const path = `/fiscal-parameters/${period}`;
+    const target = $('#fiscal-period', el);
+    const { parameters: p } = await GET(path);
+    const numeric = (name, label, attrs = '') => financeField(label, inp(name, p?.[name], `type="number" step="any" min="0" ${attrs}`));
+    target.innerHTML = `<form class="card" id="save-fiscal-period"><h2>${esc(period)}</h2>
+      <p>${p ? 'Parámetros respaldados por el taller.' : 'Este período está pendiente de confirmar.'}</p>
+      <div class="grid g2">${period.length === 4 ? `
+        ${financeField('Régimen', sel('regime', [['', 'Selecciona'], ...Object.entries(TAX_REGIMES)], p?.regime || ''))}
+        ${financeField('Tramo de PPM', sel('ppm_bracket', [['', 'Pendiente'], ['inicio', 'Inicio de actividades'], ['hasta_50000', 'Hasta 50.000 UF'], ['sobre_50000', 'Más de 50.000 UF']], p?.ppm_bracket || ''))}
+        ${financeField('Cumple requisitos de IDPC reducido', sel('reduced_idpc', [['', 'Pendiente o no aplica'], ['yes', 'Sí'], ['no', 'No']], p?.reduced_idpc == null ? '' : p.reduced_idpc ? 'yes' : 'no'))}
+        ${numeric('ppm_rate', 'Tasa especial de PPM (%)', 'max="100"')}${numeric('idpc_rate', 'Tasa especial de IDPC (%)', 'max="100"')}` : `
+        ${numeric('uf_value', 'Valor de la UF', 'required')}${numeric('tope_imponible_uf', 'Tope imponible (UF)', 'required')}
+        ${numeric('tope_cesantia_uf', 'Tope de cesantía (UF)', 'required')}${numeric('mutual_adicional', 'Mutual adicional (%)', 'max="100"')}
+        ${numeric('sis', 'SIS respaldado cuando corresponde (%)', 'max="100"')}`}
+        ${financeField('Fuente o respaldo', inp('source', p?.source, 'required'))}</div>
+      <button class="btn primary">Confirmar parámetros</button></form>`;
+    $('#save-fiscal-period', target).onsubmit = act(async (e) => {
+      const values = form(e.target);
+      if (values.reduced_idpc) values.reduced_idpc = values.reduced_idpc === 'yes';
+      await PUT(path, values);
+      toast('Parámetros guardados');
+    });
   });
 }
 
@@ -435,7 +458,7 @@ const taxMonthLabel = new Intl.DateTimeFormat('es-CL', { month: 'long', timeZone
 
 function taxAmounts(rows) {
   return `<table class="totals"><tbody>${rows.map(([label, amount, emphasis]) => `
-    <tr ${emphasis ? 'class="grand"' : ''}><th scope="row">${esc(label)}</th><td class="right">${money(amount)}</td></tr>`).join('')}</tbody></table>`;
+    <tr ${emphasis ? 'class="grand"' : ''}><th scope="row">${esc(label)}</th><td class="right">${amount == null ? 'Pendiente' : money(amount)}</td></tr>`).join('')}</tbody></table>`;
 }
 
 async function pageImpuestos(el) {
@@ -451,47 +474,46 @@ async function pageImpuestos(el) {
   if (location.hash !== hash) return;
 
   const f29 = [
-    ['IVA débito de boletas', month.ventas.boletas.iva],
-    ['IVA débito de facturas', month.ventas.facturas.iva],
     ['IVA débito total', month.iva_debito],
     ['IVA crédito', month.iva_credito],
     ['Remanente anterior', month.remanente_anterior],
+    ['Reajuste del remanente', month.reajuste_remanente],
     ['IVA a pagar', month.iva_a_pagar],
     ['Remanente siguiente', month.remanente_siguiente],
-    [`PPM (${month.ppm_rate.toLocaleString('es-CL')}%)`, month.ppm],
+    ['PPM calculado', month.ppm], ['PPM efectivamente registrado', month.ppm_pagado],
     ['Retención de honorarios', month.retencion_honorarios],
     ['Impuesto único', month.impuesto_unico],
     ['Total estimado', month.total_f29, true],
   ];
   const { resultado } = month;
   const result = [
-    ['Ingresos netos', resultado.ingresos_netos], ['Costo de ventas', resultado.costo_ventas],
+    ['Ingresos netos', resultado.ingresos_netos], ['Costo de ventas deducible', resultado.costo_ventas], ['Costo no deducible (informativo)', resultado.costo_no_deducible],
     ['Gastos deducibles', resultado.gastos], ['Sueldos', resultado.sueldos], ['Honorarios', resultado.honorarios],
     ['Utilidad', resultado.utilidad, true],
   ];
-  const transparent = annual.regime === '14D8';
-  let balanceLabel = 'Saldo estimado (F22)';
-  if (transparent) balanceLabel = 'PPM imputables a los dueños';
-  else if (annual.saldo_estimado < 0) balanceLabel = 'Posible devolución';
-  else if (annual.saldo_estimado > 0) balanceLabel = 'A pagar en abril (F22)';
   const income = [
-    ['Ingresos netos', annual.ingresos_netos], ['Costo de ventas', annual.costo_ventas],
+    ['Ingresos netos', annual.ingresos_netos], ['Costo de ventas deducible', annual.costo_ventas], ['Costo no deducible (informativo)', annual.costo_no_deducible],
     ['Gastos deducibles', annual.gastos], ['Sueldos', annual.sueldos], ['Honorarios', annual.honorarios],
     ['Renta líquida estimada', annual.renta_liquida_estimada, true],
-    [`IDPC (${annual.idpc_rate.toLocaleString('es-CL')}%)`, annual.idpc], ['PPM acumulado', annual.ppm_acumulado],
-    [balanceLabel, Math.abs(annual.saldo_estimado), true],
+    ['IDPC simulado', annual.idpc], ['PPM calculado', annual.ppm_acumulado], ['PPM pagado registrado', annual.ppm_pagado],
+    ['Saldo simulado con datos del taller', annual.saldo_estimado, true],
   ];
 
   el.innerHTML = pageTop('Impuestos') + `<div class="grid">
     <aside class="card tax-disclaimer" aria-label="Alcance de la estimación"><strong>${esc(month.disclaimer)}</strong></aside>
     <div class="row"><label for="tax-month">Mes</label><input id="tax-month" type="month" value="${esc(month.period)}"></div>
+    <section class="card"><h2>Conciliación tributaria</h2><ul>${month.pendientes.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>
+      <p>${month.ventas_sin_conciliar} ventas internas y ${month.compras_sin_conciliar} gastos con crédito pendiente de respaldar.</p>
+      <button class="btn" id="open-ledger">Ver documentos y movimientos</button></section>
+    <div class="grid g2"><section class="card"><h2>Caja registrada</h2>${taxAmounts([['Cobros', month.caja.received], ['Pagos y devoluciones', month.caja.paid], ['Saldo', month.caja.balance]])}</section>
+    <section class="card"><h2>Base de renta simulada</h2>${taxAmounts([['Ingresos percibidos', month.renta.percibidos], ['Egresos pagados', month.renta.pagados], ['Ajustes respaldados', month.renta.ajuste], ['Base', month.renta.base]])}</section></div>
+    <section class="card"><h2>Compras del mes por respaldo</h2>${taxAmounts(purchaseSummaryRows(month.compras))}</section>
     ${month.anuladas > 0 ? '<div class="card" role="status">Si anulaste una factura ya emitida en el SII, debes emitir una nota de crédito electrónica de anulación.</div>' : ''}
     <div class="grid g2">
-      <section class="card" id="f29-estimado"><h2>F29 estimado</h2>${taxAmounts(f29)}
+      <section class="card" id="f29-estimado"><h2>IVA y F29 con datos del taller</h2>${taxAmounts(f29)}
         <p class="small muted">El plazo general es el día 12 del mes siguiente. Puede extenderse al día 20 si declaras y pagas por internet y cumples los requisitos del SII. Para declaraciones sin pago por internet, el plazo llega al día 28. Consulta el calendario del SII para el período.</p>
-        <p class="small muted">Remanente sin reajuste UTM.</p>
       </section>
-      <section class="card" id="resultado-mes"><h2>Resultado del mes</h2>${taxAmounts(result)}</section>
+      <section class="card" id="resultado-mes"><h2>Resultado comercial del mes</h2>${taxAmounts(result)}</section>
     </div>
     <section class="card" id="renta-anual">
       <div class="row" style="justify-content:space-between"><h2>Renta anual estimada</h2><button class="btn" id="export-impuestos">Exportar CSV</button></div>
@@ -504,9 +526,9 @@ async function pageImpuestos(el) {
           <th class="right">Total F29</th><th class="right">Utilidad</th></tr></thead>
         <tbody>${annual.meses.map((m) => `<tr><th scope="row"><a href="${esc(impuestosUrl(m.period, annual.year))}" ${m.period === month.period ? 'aria-current="true"' : ''}>
           ${esc(taxMonthLabel.format(new Date(m.period + '-01T00:00:00Z')))}</a></th>
-          <td class="right">${money(m.ppm_base)}</td><td class="right">${money(m.iva_credito)}</td><td class="right">${money(m.iva_a_pagar)}</td>
-          <td class="right">${money(m.ppm)}</td><td class="right">${money(m.retencion_honorarios)}</td><td class="right">${money(m.impuesto_unico)}</td>
-          <td class="right">${money(m.total_f29)}</td><td class="right">${money(m.resultado.utilidad)}</td></tr>`).join('')}</tbody>
+          <td class="right">${money(m.resultado.ingresos_netos)}</td><td class="right">${money(m.iva_credito)}</td><td class="right">${m.iva_a_pagar == null ? 'Pendiente' : money(m.iva_a_pagar)}</td>
+          <td class="right">${m.ppm == null ? 'Pendiente' : money(m.ppm)}</td><td class="right">${money(m.retencion_honorarios)}</td><td class="right">${money(m.impuesto_unico)}</td>
+          <td class="right">Pendiente</td><td class="right">${money(m.resultado.utilidad)}</td></tr>`).join('')}</tbody>
       </table></div>
       <div class="hr"></div><h3>${esc(TAX_REGIMES[annual.regime])}</h3>${taxAmounts(income)}
       <p class="small muted">${esc(annual.nota_regimen)}</p>
@@ -520,19 +542,54 @@ async function pageImpuestos(el) {
     location.hash = impuestosUrl(month.period, Number($('#tax-year', el).value));
   };
   $('#export-impuestos', el).onclick = () => exportTaxYear(annual);
+  $('#open-ledger', el).onclick = act(() => taxLedgerModal(month.period, () => pageImpuestos(el)));
 }
 
 function exportTaxYear(annual) {
   const fields = [
-    ['ventas_netas', (m) => m.ppm_base], ['iva_débito', (m) => m.iva_debito], ['iva_crédito', (m) => m.iva_credito],
+    ['ventas_netas', (m) => m.resultado.ingresos_netos], ['iva_débito', (m) => m.iva_debito], ['iva_crédito', (m) => m.iva_credito],
+    ['compras_con_iva_crédito', (m) => m.compras.with_credit], ['compras_documentadas_sin_crédito', (m) => m.compras.without_credit],
+    ['compras_sin_respaldo', (m) => m.compras.undocumented], ['costo_no_deducible', (m) => m.resultado.costo_no_deducible],
     ['iva_a_pagar', (m) => m.iva_a_pagar], ['ppm', (m) => m.ppm],
     ['retención_honorarios', (m) => m.retencion_honorarios], ['impuesto_único', (m) => m.impuesto_unico],
-    ['total_f29', (m) => m.total_f29], ['utilidad', (m) => m.resultado.utilidad],
+    ['ppm_pagado', (m) => m.ppm_pagado], ['utilidad_comercial', (m) => m.resultado.utilidad],
+    ['cobros_caja', (m) => m.caja.received], ['pagos_caja', (m) => m.caja.paid], ['renta_simulada', (m) => m.renta.base],
+    ['ventas_sin_conciliar', (m) => m.ventas_sin_conciliar], ['compras_sin_conciliar', (m) => m.compras_sin_conciliar],
   ];
-  const totals = fields.map(([, value]) => annual.meses.reduce((sum, m) => sum + value(m), 0));
+  const totals = fields.map(([, value]) => annual.meses.some((m) => value(m) == null) ? '' : annual.meses.reduce((sum, m) => sum + value(m), 0));
   downloadFinanceCsv(`impuestos-${String(annual.year).padStart(4, '0')}.csv`, [
-    ['período', ...fields.map(([label]) => label), 'idpc_anual', 'saldo_renta_anual'],
-    ...annual.meses.map((m) => [m.period, ...fields.map(([, value]) => value(m)), '', '']),
+    ['período', ...fields.map(([label]) => label), 'idpc_simulado', 'saldo_renta_simulado', 'pendientes'],
+    ...annual.meses.map((m) => [m.period, ...fields.map(([, value]) => value(m)), '', '', m.pendientes.join(' / ')]),
     ['Total anual', ...totals, annual.idpc, annual.saldo_estimado],
   ]);
+}
+
+async function taxLedgerModal(period, reload) {
+  const { movements, documents, closings } = await GET(`/tax/ledger/${period}`);
+  const panel = modal(`<h2>Conciliación ${esc(period)}</h2><h3>Movimientos</h3><form id="fiscal-movement" class="grid g2">
+    ${financeField('Tipo', sel('kind', [['pago_proveedor', 'Pago a proveedor'], ['devolucion_venta', 'Devolución de venta'], ['ppm_pagado', 'PPM pagado'], ['pago_honorario', 'Pago de honorario'], ['pago_sueldo', 'Pago de sueldo'], ['iva_remanente', 'Remanente reajustado confirmado'], ['utm', 'UTM vigente'], ['ajuste_base', 'Ajuste de base respaldado']]))}
+    ${financeField('Fecha', inp('date', financeInitialDate(period), 'type="date" required'))}${financeField('Monto', inp('amount', '', 'type="number" step="1" required'))}
+    ${financeField('Mes del F29 (solo PPM pagado)', inp('tax_period', '', 'type="month"'))}
+    ${financeField('ID del gasto (pago a proveedor)', inp('expense_id', '', 'type="number" min="1"'))}${financeField('ID de la venta (devolución)', inp('invoice_id', '', 'type="number" min="1"'))}
+    ${financeField('Referencia del respaldo', inp('reference', '', 'required'))}<button class="btn primary">Registrar movimiento</button></form>
+    <ul>${movements.map((m) => `<li>#${m.id} · ${esc(m.date)} · ${esc(m.kind.replaceAll('_', ' '))} · ${money(m.amount)}</li>`).join('')}</ul>
+    <h3>Documentos externos</h3><form id="fiscal-document" class="grid g2">
+    ${financeField('Operación', sel('direction', [['venta', 'Venta'], ['compra', 'Compra']]))}
+    ${financeField('Documento', sel('type', [['boleta', 'Boleta'], ['factura', 'Factura'], ['boleta_exenta', 'Boleta exenta'], ['factura_exenta', 'Factura exenta'], ['nota_credito', 'Nota de crédito'], ['nota_debito', 'Nota de débito']]))}
+    ${financeField('Fecha del documento', inp('date', financeInitialDate(period), 'type="date" required'))}${financeField('RUT del emisor', inp('issuer_rut', S.store_rut, 'required'))}
+    ${financeField('Folio', inp('folio', '', 'required inputmode="numeric"'))}${financeField('IVA del documento', inp('iva', 0, 'type="number" step="1" min="0" required'))}
+    ${financeField('ID del documento original (notas)', inp('reference_id', '', 'type="number" min="1"'))}
+    ${financeField('ID de la venta interna', inp('invoice_id', '', 'type="number" min="1"'))}${financeField('ID del gasto interno', inp('expense_id', '', 'type="number" min="1"'))}
+    <label><input type="checkbox" name="reconciled"> Conciliado con el RCV</label><button class="btn primary">Registrar documento</button></form>
+    <ul>${documents.map((d) => `<li>#${d.id} · ${esc(d.date)} · ${esc(d.type.replaceAll('_', ' '))} · folio ${esc(d.folio)} · ${d.reconciled ? 'Conciliado' : `<button class="btn sm" data-reconcile="${d.id}">Confirmar conciliación</button>`}</li>`).join('')}</ul>
+    <h3>Revisiones guardadas</h3><form id="close-fiscal">${financeField('Respaldo de la revisión', inp('source', '', 'required'))}<button class="btn">Guardar revisión de este mes</button></form>
+    ${closings.map((c) => `<details><summary>#${c.id} · ${dt(c.closed_at)} · ${esc(c.source)}</summary>${taxAmounts([['Resultado comercial', c.summary.utilidad_comercial], ['Cobros', c.summary.cobros], ['Pagos', c.summary.pagos], ['Base de renta', c.summary.base_renta], ['IVA débito', c.summary.iva_debito], ['IVA crédito', c.summary.iva_credito], ['PPM pagado', c.summary.ppm_pagado]])}</details>`).join('')}`, { wide: true });
+  const refresh = async () => { await reload(); await taxLedgerModal(period, reload); };
+  $('#fiscal-movement', panel).onsubmit = act(async (e) => { await POST('/tax/movements', form(e.target)); await refresh(); });
+  $('#fiscal-document', panel).onsubmit = act(async (e) => { await POST('/tax/documents', form(e.target)); await refresh(); });
+  $('#close-fiscal', panel).onsubmit = act(async (e) => { await POST(`/tax/ledger/${period}`, form(e.target)); await refresh(); });
+  $$('[data-reconcile]', panel).forEach((button) => button.onclick = act(async () => {
+    await POST('/tax/documents', { ...documents.find((d) => d.id === Number(button.dataset.reconcile)), reconciled: true });
+    await refresh();
+  }));
 }

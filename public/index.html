@@ -2,15 +2,16 @@
 <html lang="es-CL">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>OpenRepairPOS</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230f766e'/><path d='M9 22l8-8m-2-4a4 4 0 115 5l-1 1-4-4 1-1z' stroke='white' stroke-width='2.5' fill='none' stroke-linecap='round'/></svg>">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Fixsum</title>
+  <link rel="icon" href="/logo-light.svg" type="image/svg+xml">
+  <script src="/theme.js"></script>
   <link rel="stylesheet" href="/app.css">
 </head>
 <body>
-  <div id="app"><div class="boot">Cargando…</div></div>
-  <div id="modal" class="modal" hidden></div>
-  <div id="toast" class="toast" hidden></div>
+  <div id="app"><div class="auth"><div class="card boot" role="status"><span class="logo-mark" aria-hidden="true"></span><span class="sr-only">Abriendo Fixsum…</span><div class="skeleton-row" aria-hidden="true"><span><i></i><i></i></span></div></div></div></div>
+  <dialog id="modal" class="modal"></dialog>
+  <div id="toast" class="toast"></div>
   <script src="/finanzas.js"></script>
   <script src="/app.js"></script>
 </body>

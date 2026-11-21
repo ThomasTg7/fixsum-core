@@ -4,15 +4,51 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { runInNewContext } = require('node:vm');
 
 // Runs against a fresh Node server by default, or against any running instance with TEST_URL
 // (e.g. `npx wrangler dev --persist-to /tmp/x` then `TEST_URL=http://localhost:8787 npm test`).
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'orp-test-'));
+const setupCode = process.env.TEST_SETUP_CODE || 'fixsum-prueba-inicial-1234567890';
+const testPasscodeKey = '17'.repeat(32);
+if (!process.env.TEST_URL) {
+  process.env.DB_FILE = path.join(process.env.DATA_DIR, 'fixsum.db');
+  process.env.SETUP_CODE = setupCode;
+  process.env.DEVICE_PASSCODE_KEYS = `test:${testPasscodeKey}`;
+  for (const name of ['SESSION_SECRET', 'SMTP_HOST', 'RESEND_API_KEY', 'TWILIO_SID', 'NOTIFY_WEBHOOK_URL', 'WEBHOOK_SECRET', 'MCP_LEGACY_URL_UNTIL']) {
+    delete process.env[name];
+  }
+}
 const app = process.env.TEST_URL ? null : require('../server');
 const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
 const { StreamableHTTPClientTransport } = require('@modelcontextprotocol/sdk/client/streamableHttp.js');
 
 let base; let server; let cookie = '';
+// Use the real Node request handler without opening a socket on restricted development hosts.
+const inProcess = app && process.env.TEST_IN_PROCESS === '1';
+const fetch = inProcess ? async (url, init) => {
+  const request = new Request(url, init);
+  const address = new URL(request.url);
+  const body = Buffer.from(await request.arrayBuffer());
+  const req = {
+    url: address.pathname + address.search,
+    method: request.method,
+    headers: { host: address.host, ...Object.fromEntries(request.headers) },
+    socket: { remoteAddress: '127.0.0.1' },
+    async *[Symbol.asyncIterator]() { if (body.length) yield body; },
+  };
+  return new Promise((resolve) => {
+    let status; let headers;
+    app.emit('request', req, {
+      writeHead(code, values) { status = code; headers = values; },
+      end(data) { resolve(new Response(data, { status, headers })); },
+    });
+  });
+} : globalThis.fetch;
+const mcpTransport = (key) => new StreamableHTTPClientTransport(new URL(base + '/mcp'), {
+  fetch,
+  requestInit: { headers: { Authorization: `Bearer ${key}` } },
+});
 const call = async (method, url, body, headers = {}) => {
   const r = await fetch(base + url, { method, headers: { 'Content-Type': 'application/json', cookie, ...headers }, body: body ? JSON.stringify(body) : undefined });
   const sc = r.headers.get('set-cookie'); if (sc) cookie = sc.split(';')[0];
@@ -21,6 +57,7 @@ const call = async (method, url, body, headers = {}) => {
 
 test.before(async () => {
   if (!app) { base = process.env.TEST_URL.replace(/\/$/, ''); return; }
+  if (inProcess) { base = 'http://127.0.0.1'; return; }
   server = app.listen(0); await new Promise((r) => server.once('listening', r)); base = `http://127.0.0.1:${server.address().port}`;
 });
 test.after(() => server?.close());
@@ -28,7 +65,24 @@ test.after(() => server?.close());
 test('setup, tickets, inventory, invoices, MCP', async (t) => {
   let r = await call('GET', '/api/status');
   assert.equal(r.body.setup_required, true);
-  r = await call('POST', '/api/setup', { name: 'Owner', email: 'o@x.com', password: 'password123', store_name: 'Test Shop' });
+  const owner = { name: 'Owner', email: 'o@x.com', password: 'password123', store_name: 'Test Shop', setup_code: setupCode };
+  assert.equal(r.body.setup_code_required, true);
+  if (app) {
+    delete process.env.SETUP_CODE;
+    try {
+      assert.equal((await call('GET', '/api/status')).body.setup_ready, false);
+      assert.equal((await call('POST', '/api/setup', owner)).status, 503);
+    } finally {
+      process.env.SETUP_CODE = setupCode;
+    }
+  }
+  assert.equal((await call('POST', '/api/setup', { ...owner, setup_code: '' })).status, 403);
+  assert.equal((await call('POST', '/api/setup', { ...owner, setup_code: 'código-incorrecto' })).status, 403);
+  assert.equal((await call('POST', '/api/setup', { ...owner, timezone: 'Sin/Zona' })).status, 400);
+  assert.equal((await call('GET', '/api/status')).body.setup_required, true);
+  const attempts = await Promise.all([call('POST', '/api/setup', owner), call('POST', '/api/setup', owner)]);
+  assert.deepEqual(attempts.map((attempt) => attempt.status).sort(), [200, 403]);
+  r = attempts.find((attempt) => attempt.status === 200);
   assert.equal(r.status, 200, JSON.stringify(r.body));
   cookie = ''; // sign in again to exercise the login path
   r = await call('POST', '/api/login', { email: 'o@x.com', password: 'password123' });
@@ -75,12 +129,15 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     assert.match(finance.headers.get('content-security-policy'), /script-src 'self'/);
     const tracking = await fetch(base + `/track/${tk.tracking_code}`);
     assert.equal(tracking.status, 200);
-    assert.match(await tracking.text(), /<link rel="icon" href="data:image\/svg\+xml,/);
+    const trackingHtml = await tracking.text();
+    assert.match(trackingHtml, /<link rel="icon" href="\/logo-light\.svg"/);
+    assert.match(trackingHtml, /<script src="\/theme\.js"><\/script>/);
     await call('POST', `/api/tickets/${tk.id}/notes`, { type: 'internal', body: 'secret' });
     await call('POST', `/api/tickets/${tk.id}/notes`, { type: 'diagnostic', body: 'Screen replaced' });
     await call('PUT', `/api/tickets/${tk.id}`, { status: 'Listo para retiro' });
     const pub = (await call('GET', `/api/track/${tk.tracking_code}`, null, { cookie: '' })).body;
     assert.equal(pub.status, 'Listo para retiro');
+    assert.ok(!Object.hasOwn(pub, 'customer_first_name'));
     assert.deepEqual(pub.updates.map((u) => u.body), ['Screen replaced']);
     assert.ok(!JSON.stringify(pub).includes('secret'));
   });
@@ -249,11 +306,11 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
   await t.test('MCP: rejects without key, works with key', async () => {
     const bad = await fetch(base + '/mcp', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
     assert.equal(bad.status, 401);
-    const key = (await call('POST', '/api/api-keys', { name: 'test' })).body.key;
+    const key = (await call('POST', '/api/api-keys', { name: 'test', profile: 'operate' })).body.key;
     // API key also works on REST
     assert.equal((await call('GET', '/api/tickets', null, { cookie: '', authorization: `Bearer ${key}` })).status, 200);
     const client = new Client({ name: 'test', version: '1' });
-    await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp/${key}`)));
+    await client.connect(mcpTransport(key));
     const listed = (await client.listTools()).tools;
     const tools = listed.map((x) => x.name);
     const taxTool = listed.find((x) => x.name === 'tax_summary');
@@ -284,6 +341,142 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     assert.match(err.content[0].text, /^Estado desconocido\./);
     assert.ok(err.isError);
     await client.close();
+  });
+
+  await t.test('claves de equipo y permisos de integración', { timeout: 10000 }, async (t) => {
+    const ownerCookie = cookie;
+    const makeUser = async (role, name) => {
+      const user = (await call('POST', '/api/users', { name, role, email: `${name}@example.invalid`, password: 'contraseña-de-prueba' })).body;
+      assert.ok(user.id);
+      await call('POST', '/api/login', { email: user.email, password: 'contraseña-de-prueba' });
+      const headers = { cookie };
+      cookie = ownerCookie;
+      return { ...user, headers };
+    };
+    const assigned = await makeUser('tech', 'Asignada');
+    const other = await makeUser('tech', 'SinAsignar');
+    const manager = await makeUser('manager', 'Encargada');
+    const markers = {
+      passcode: '001295-private-fixture', contact: 'CONTACTO-PRUEBA@example.invalid',
+      note: 'NOTA-INTERNA-PRUEBA', signature: 'data:image/png;base64,UE5HLUZJQ1RJQ0lP',
+    };
+    const customer = (await call('POST', '/api/customers', { first_name: 'Cliente ficticio', email: markers.contact })).body;
+    let creation;
+    const makeTicket = () => call('POST', '/api/tickets', { customer_id: customer.id, assigned_to: assigned.id, passcode: markers.passcode });
+    if (app) {
+      const delivered = Promise.withResolvers();
+      const fixtureUrl = 'https://webhook.example.invalid/fixture';
+      const fixtureTransport = t.mock.method(globalThis, 'fetch', async (url, options) => {
+        assert.equal(url, fixtureUrl);
+        delivered.resolve(JSON.parse(options.body));
+        return new Response(null, { status: 204 });
+      });
+      await call('PUT', '/api/settings', { webhooks: [{ url: fixtureUrl, events: ['ticket.created'] }] });
+      try {
+        creation = await makeTicket();
+        // Signing may defer the simulated delivery until after the OT response.
+        const sent = await delivered.promise;
+        assert.equal(sent.event, 'ticket.created');
+        assert.equal(JSON.stringify(sent).includes(markers.passcode), false);
+      } finally {
+        await call('PUT', '/api/settings', { webhooks: [] });
+        fixtureTransport.mock.restore();
+      }
+    } else {
+      creation = await makeTicket();
+    }
+    assert.equal(creation.status, 200, JSON.stringify(creation.body));
+    const { id, tracking_code: tracking } = creation.body;
+    const detail = await call('GET', `/api/tickets/${id}`);
+    for (const result of [creation, detail]) {
+      assert.equal(Object.hasOwn(result.body, 'passcode'), false);
+      assert.equal(JSON.stringify(result.body).includes(markers.passcode), false);
+    }
+    await call('POST', `/api/tickets/${id}/notes`, { body: markers.note });
+    const edit = await call('PUT', `/api/tickets/${id}`, { issue: 'Pantalla', signature: markers.signature, accepted_terms: (await call('GET', '/api/settings')).body.terms, passcode: '' });
+    assert.equal(edit.status, 200);
+    assert.equal(JSON.stringify(edit.body).includes(markers.passcode), false);
+    assert.equal(JSON.stringify(await call('GET', `/api/track/${tracking}`, null, { cookie: '' })).includes(markers.passcode), false);
+    const frontend = await (await fetch(base + '/app.js')).text();
+    const formats = frontend.slice(frontend.indexOf('function ticketLabel('), frontend.indexOf('function docHead('));
+    const printFunction = frontend.slice(frontend.indexOf('function printHTML('), frontend.indexOf('// ------------------------------------------------------------------ boot'));
+    let printArea;
+    const documents = [];
+    runInNewContext(formats + printFunction + '\nprintHTML(ticketLabel(ticket), "label"); printHTML(ticketReceipt(ticket, trackUrl));', {
+      ticket: { ...edit.body, passcode: markers.passcode }, trackUrl: '/track/' + tracking,
+      esc: String, d: String, dt: String, money: String, docHead: String, S: { terms: 'Condiciones ficticias' },
+      document: { getElementById: () => printArea, createElement: () => ({}), body: { appendChild: (el) => { printArea = el; } } },
+      window: { print: () => documents.push({ html: printArea.innerHTML, mode: printArea.className }) }, setTimeout: (action) => action(),
+    });
+    assert.deepEqual(documents.map((d) => d.mode), ['label', '']);
+    for (const { html } of documents) {
+      assert.match(html, /Pantalla/);
+      assert.equal(html.includes(markers.passcode), false);
+    }
+    const read = (await call('POST', '/api/api-keys', { name: 'Consulta' })).body;
+    const operate = (await call('POST', '/api/api-keys', { name: 'Operativa', profile: 'operate' })).body;
+    const scoped = (await call('POST', '/api/api-keys', { name: 'Solo OT', scopes: ['tickets:read'] })).body;
+    const ticketWriter = (await call('POST', '/api/api-keys', { name: 'Solo escritura OT', scopes: ['tickets:write'] })).body;
+    const salesWriter = (await call('POST', '/api/api-keys', { name: 'Solo escritura ventas', scopes: ['sales:write'] })).body;
+    const bearer = (k) => ({ authorization: 'Bearer ' + k.key, cookie: '' });
+    const reveal = (headers) => call('POST', `/api/device-passcodes/${id}/reveal`, null, headers);
+    assert.equal((await reveal({ cookie: '' })).status, 401);
+    assert.equal((await reveal(other.headers)).status, 403);
+    assert.equal((await call('PUT', `/api/tickets/${id}`, { assigned_to: other.id }, other.headers)).status, 403);
+    assert.deepEqual((await reveal(assigned.headers)).body, { passcode: markers.passcode });
+    assert.deepEqual((await reveal(manager.headers)).body, { passcode: markers.passcode });
+    assert.deepEqual((await reveal()).body, { passcode: markers.passcode });
+    assert.equal((await reveal(bearer(read))).status, 403);
+    assert.equal((await reveal(bearer(operate))).status, 403);
+    const integrated = await call('GET', `/api/tickets/${id}`, null, bearer(read));
+    assert.equal(integrated.status, 200);
+    for (const marker of [...Object.values(markers), tracking]) {
+      assert.equal(JSON.stringify(integrated.body).includes(marker), false);
+    }
+    assert.equal((await call('PUT', `/api/tickets/${id}`, { issue: 'Nuevo' }, bearer(read))).status, 403);
+    assert.equal((await call('PUT', `/api/tickets/${id}`, { issue: 'Prueba' }, bearer(operate))).status, 200);
+    assert.equal((await call('PUT', `/api/tickets/${id}`, { passcode: 'rechazar' }, bearer(operate))).status, 403);
+    assert.equal((await call('GET', `/api/customers/${customer.id}`, null, bearer(scoped))).status, 403);
+    assert.equal((await call('GET', `/api/tickets/${id}`, null, bearer(ticketWriter))).status, 403);
+    assert.equal((await call('POST', '/api/tickets', { customer: { first_name: 'Sin permiso' } }, bearer(ticketWriter))).status, 403);
+    assert.equal((await call('POST', '/api/invoices', { ticket_id: id }, bearer(salesWriter))).status, 403);
+    assert.equal((await call('GET', '/api/device-passcodes/access', null, manager.headers)).status, 403);
+    const log = (await call('GET', '/api/device-passcodes/access')).body.filter((event) => event.ticket_id === id);
+    assert.deepEqual(log.map((event) => event.user_id), [1, manager.id, assigned.id]);
+    assert.ok(log.every((event) => event.created_at));
+    assert.equal(JSON.stringify(log).includes(markers.passcode), false);
+
+    for (const key of [read, operate, scoped]) {
+      const client = new Client({ name: 'permisos', version: '1' });
+      await client.connect(mcpTransport(key.key));
+      assert.equal((await client.listTools()).tools.some((tool) => tool.name === 'create_ticket'), key === operate);
+      if (key === scoped) {
+        const denied = await client.callTool({ name: 'fetch', arguments: { id: 'customer:' + customer.id } });
+        assert.equal(denied.isError, true);
+      }
+      for (const query of [{ name: 'get_ticket', arguments: { ticket: id } }, { name: 'fetch', arguments: { id: 'ticket:' + id } }]) {
+        const answer = await client.callTool(query);
+        assert.ok(!answer.isError);
+        for (const marker of [...Object.values(markers), tracking]) {
+          assert.equal(JSON.stringify(answer.content).includes(marker), false);
+          assert.equal(JSON.stringify(answer.structuredContent).includes(marker), false);
+        }
+        if (query.name === 'fetch') assert.equal(JSON.parse(answer.structuredContent.text).number, creation.body.number);
+      }
+      await client.close();
+    }
+    const rpc = { method: 'POST', headers: { Accept: 'application/json, text/event-stream', 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) };
+    const writeRpc = { ...rpc, headers: { ...rpc.headers, ...bearer(read) },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'create_ticket', arguments: { customer_id: customer.id, issue: 'Sin permiso' } } }) };
+    const refused = await (await fetch(base + '/mcp', writeRpc)).json();
+    assert.ok(refused.result?.isError || refused.error);
+    assert.equal((await fetch(base + '/mcp/' + read.key, rpc)).status, 401);
+    await call('DELETE', '/api/api-keys/' + (await call('GET', '/api/api-keys')).body.find((k) => k.name === read.name).id);
+    assert.equal((await call('GET', `/api/tickets/${id}`, null, bearer(read))).status, 401);
+    assert.equal((await fetch(base + '/mcp', { ...rpc, headers: { ...rpc.headers, ...bearer(read) } })).status, 401);
+    assert.equal((await call('PUT', `/api/tickets/${id}`, { status: 'Entregado' })).status, 200);
+    assert.equal((await call('PUT', `/api/tickets/${id}`, { status: 'Nuevo' })).status, 200);
+    assert.equal((await reveal()).status, 404);
   });
 
   await t.test('launch review fixes', async () => {
@@ -334,13 +527,255 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     const pc = (await call('POST', '/api/tickets', { customer_id: alice.id, issue: 'screen', passcode: '482916' })).body;
     const key = (await call('POST', '/api/api-keys', { name: 'pc' })).body.key;
     const client = new Client({ name: 'test', version: '1' });
-    await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp/${key}`)));
+    await client.connect(mcpTransport(key));
     for (const [name, args] of [['get_ticket', { ticket: pc.number }], ['fetch', { id: `ticket:${pc.id}` }], ['list_tickets', {}]]) {
       const r = await client.callTool({ name, arguments: args });
       assert.ok(!JSON.stringify(r).includes('482916'), `${name} leaked the passcode`);
     }
     await client.close();
   });
+});
+
+test('chile: recursos de apariencia clara y oscura', async () => {
+  const html = await fetch(base + '/');
+  assert.match(await html.text(), /<script src="\/theme\.js"><\/script>/);
+  const theme = await fetch(base + '/theme.js');
+  assert.equal(theme.status, 200);
+  assert.match(theme.headers.get('content-security-policy'), /script-src 'self'/);
+  const source = await theme.text();
+  const applied = {};
+  const favicon = {};
+  const picker = { matches: () => true, value: 'system' };
+  const events = {};
+  const system = { matches: true, addEventListener: (event, handler) => { events[event] = handler; } };
+  let saved = null;
+  runInNewContext(source, {
+    matchMedia: () => system,
+    localStorage: { getItem: () => saved, setItem: (_, value) => { saved = value; } },
+    window: { addEventListener: (event, handler) => { events[event] = handler; } },
+    document: {
+      documentElement: { dataset: applied },
+      querySelector: () => favicon,
+      querySelectorAll: () => [picker],
+      addEventListener: (event, handler) => { events.pick = handler; },
+    },
+  });
+  assert.deepEqual([applied.theme, picker.value, favicon.href], ['light', 'light', '/logo-light.svg']);
+  picker.value = 'dark';
+  events.pick({ target: picker });
+  assert.deepEqual([applied.theme, saved, favicon.href], ['dark', 'dark', '/logo-dark.svg']);
+  system.matches = false;
+  events.change();
+  assert.equal(applied.theme, 'dark');
+  saved = 'system';
+  events.storage({ key: 'orp-theme' });
+  assert.deepEqual([applied.theme, picker.value], ['light', 'system']);
+  system.matches = true;
+  events.change();
+  assert.equal(applied.theme, 'dark');
+  saved = null;
+  events.storage({ key: 'orp-theme' });
+  assert.deepEqual([applied.theme, picker.value], ['light', 'light']);
+  const logos = await Promise.all(['light', 'dark'].map(async (name) => {
+    const response = await fetch(`${base}/logo-${name}.svg`);
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-type'), /^image\/svg\+xml/);
+    const svg = await response.text();
+    assert.match(svg, /<svg\b/);
+    return svg;
+  }));
+  assert.notEqual(logos[0], logos[1]);
+});
+
+test('chile: el navegador recibe la carga inicial y el diálogo nativo', async () => {
+  const response = await fetch(base + '/');
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  assert.match(html, /viewport-fit=cover/);
+  assert.match(html, /role="status"[^>]*>[\s\S]*?Abriendo Fixsum/);
+  assert.match(html, /<dialog id="modal"/);
+  const css = await fetch(base + '/app.css');
+  assert.equal(css.status, 200);
+  assert.match(await css.text(), /prefers-reduced-motion: reduce/);
+});
+
+test('fixsum: la jornada persiste y distingue entrada de salida', async () => {
+  await call('POST', '/api/login', { email: 'o@x.com', password: 'password123' });
+  const start = (await call('POST', '/api/clock/in')).body;
+  assert.equal(start.clocked_in, true);
+  assert.ok(start.clock_in);
+  assert.equal(start.clock_out, null);
+  assert.equal((await call('POST', '/api/clock/in')).body.clock_in, start.clock_in);
+  assert.equal((await call('POST', '/api/clock/typo')).status, 400);
+  assert.equal((await call('GET', '/api/me')).body.clocked_in, true);
+  const end = (await call('POST', '/api/clock/out')).body;
+  assert.equal(end.clocked_in, false);
+  assert.ok(end.clock_out >= start.clock_in);
+  assert.equal((await call('GET', '/api/me')).body.clock_out, end.clock_out);
+});
+
+test('fixsum: opciones reutilizables para marca, equipo, problema y servicio', async () => {
+  const endpoint = '/api/ticket-options';
+  const original = (await call('GET', endpoint)).body;
+  assert.ok(original.brands.includes('Apple'));
+  assert.ok(original.issues.includes('No carga'));
+  assert.equal((await call('POST', endpoint, { kind: 'model', name: 'Modelo Z' })).status, 400);
+  assert.equal((await call('POST', endpoint, { kind: 'brand', name: ' Marca Z ' })).status, 200);
+  assert.equal((await call('POST', endpoint, { kind: 'brand', name: 'MARCA Z' })).status, 200);
+  assert.equal((await call('POST', endpoint, { kind: 'model', brand: 'Marca Z', name: 'Modelo Z' })).status, 200);
+  assert.equal((await call('POST', endpoint, { kind: 'issue', name: 'Pantalla se apaga al cerrar' })).status, 200);
+  assert.equal((await call('POST', endpoint, { kind: 'repair', name: 'Cambio de bisagra' })).status, 200);
+  const options = (await call('GET', endpoint)).body;
+  assert.equal(options.brands.filter((b) => b.toLowerCase() === 'marca z').length, 1);
+  assert.ok(options.models.some((m) => m.brand === 'Marca Z' && m.name === 'Modelo Z'));
+  assert.ok(options.issues.includes('Pantalla se apaga al cerrar'));
+  assert.ok(options.repairs.includes('Cambio de bisagra'));
+});
+
+test('fixsum: modelos de celular integrados y opciones propias del taller', async () => {
+  const endpoint = '/api/ticket-options';
+  const { body: catalog } = await call('GET', endpoint);
+  const builtIn = catalog.models.filter((m) => m.device_type === 'Phone');
+  const examples = {
+    Apple: 'iPhone 13 mini', Asus: 'ROG Phone 8 Pro', Dell: 'Venue Pro', HP: 'Elite x3',
+    Huawei: 'P30 Lite', Lenovo: 'Legion Phone Duel 2', LG: 'K52', Motorola: 'Moto G54 5G',
+    Samsung: 'Galaxy A15 5G', Sony: 'Xperia 10 VI', Xiaomi: 'Redmi Note 13 Pro+ 5G',
+  };
+  assert.ok(builtIn.length >= 400);
+  for (const [brand, name] of Object.entries(examples)) {
+    assert.ok(catalog.brands.includes(brand), brand);
+    assert.ok(builtIn.some((m) => m.brand === brand && m.name === name), `${brand} ${name}`);
+  }
+  const { status } = await call('POST', '/api/prices', {
+    brand: 'Apple', model: 'MacBook Air M1', repair: 'Cambio de teclado', price: 59900,
+  });
+  assert.equal(status, 200);
+  await call('POST', endpoint, { kind: 'model', brand: 'samsung', name: 'galaxy a15 5g' });
+  const { body: extended } = await call('GET', endpoint);
+  assert.deepEqual(extended.models.filter((m) => m.name.toLowerCase() === 'galaxy a15 5g'), [
+    { brand: 'Samsung', name: 'Galaxy A15 5G', device_type: 'Phone' },
+  ]);
+  assert.deepEqual(extended.models.find((m) => m.name === 'MacBook Air M1'), { brand: 'Apple', name: 'MacBook Air M1' });
+  assert.ok(extended.models.some((m) => m.brand === 'Marca Z' && m.name === 'Modelo Z'));
+});
+
+test('fixsum: variantes de precios y cotizador público de celulares', async () => {
+  const guest = { cookie: '' };
+  const endpoint = '/api/quotes/phones';
+  const page = await fetch(base + '/cotizar');
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get('content-security-policy'), /script-src 'self'/);
+  assert.match(await page.text(), /<script src="\/quote\.js" defer><\/script>/);
+  assert.equal((await call('GET', '/api/prices', null, guest)).status, 401);
+  assert.equal((await call('POST', '/api/prices/phone-examples', {}, guest)).status, 401);
+  assert.deepEqual((await call('GET', endpoint, null, guest)).body.prices, []);
+
+  const item = await call('POST', '/api/items', { name: 'Pantalla interna para cotizador', cost: 29000, price: 39990, stock: 4 });
+  const screen = { brand: 'Apple', model: 'iPhone 13', repair: 'Cambio de pantalla', device_type: 'Phone', minutes: 90, warranty_days: 90 };
+  const oled = await call('POST', '/api/prices', { ...screen, variant: 'OLED alternativo', price: 99990.4, published: true, item_id: item.body.id });
+  assert.equal(oled.status, 200);
+  assert.equal(oled.body.price, 99990);
+  const incell = await call('POST', '/api/prices', { ...screen, variant: 'Incell alternativo', price: 69990 });
+  assert.equal(incell.status, 200);
+  assert.equal((await call('POST', '/api/prices', { ...screen, variant: 'oled alternativo', price: 50000 })).status, 400);
+  assert.equal((await call('POST', '/api/prices', { ...screen, price: 150000, published: true })).status, 400);
+  assert.equal((await call('POST', '/api/prices', { ...screen, model: 'MacBook Air M1', device_type: '', variant: 'Original', price: 150000, published: true })).status, 400);
+  assert.equal((await call('PUT', '/api/prices/' + oled.body.id, { price: 0 })).status, 400);
+
+  const publicResult = await call('GET', endpoint + '?published=0', null, guest);
+  assert.deepEqual(publicResult.body.prices, [{
+    ...Object.fromEntries(Object.entries(screen).filter(([key]) => key !== 'device_type')),
+    variant: 'OLED alternativo', price: 99990,
+  }]);
+  assert.deepEqual(Object.keys(publicResult.body.store).sort(), ['address', 'name', 'phone']);
+  const internal = await call('GET', '/api/quote?device=iPhone%2013&repair=pantalla%20Incell');
+  assert.equal(internal.body.matches[0].variant, 'Incell alternativo');
+  assert.equal((await call('PUT', '/api/prices/' + oled.body.id, { published: false })).status, 200);
+  assert.deepEqual((await call('GET', endpoint, null, guest)).body.prices, []);
+
+  const imported = await call('POST', '/api/prices/phone-examples', { published: true });
+  assert.equal(imported.status, 200, JSON.stringify(imported.body));
+  assert.ok(imported.body.added >= 180);
+  assert.equal(imported.body.skipped, 2);
+  assert.deepEqual((await call('POST', '/api/prices/phone-examples')).body, { added: 0, skipped: imported.body.added + 2 });
+  const allPrices = (await call('GET', '/api/prices')).body;
+  assert.equal(allPrices.find((p) => p.id === oled.body.id).item_id, item.body.id);
+  const original = allPrices.find((p) => p.model === 'iPhone 13' && p.repair === screen.repair && p.variant === 'Original');
+  assert.equal(original.published, 0);
+  assert.equal((await call('PUT', '/api/prices/' + original.id, { price: 159990, published: true })).status, 200);
+  assert.equal((await call('GET', endpoint, null, guest)).body.prices[0].price, 159990);
+  assert.equal((await call('DELETE', '/api/prices/' + original.id)).status, 200);
+  assert.deepEqual((await call('GET', endpoint, null, guest)).body.prices, []);
+});
+
+test('fixsum: compras de stock con crédito y sin respaldo se reflejan por separado', async () => {
+  await call('POST', '/api/login', { email: 'o@x.com', password: 'password123' });
+  const initial = (await call('GET', '/api/tax/month')).body;
+  const date = initial.period + '-01';
+  const item = (await call('POST', '/api/items', { name: 'Pantalla recuperada para prueba', cost: 0, price: 11900 })).body;
+  const endpoint = `/api/items/${item.id}/purchase`;
+  const informal = await call('POST', endpoint, { qty: 2, date, doc_type: 'sin_documento', total: 10000, iva_credit: true, deductible: true });
+  assert.equal(informal.status, 200, JSON.stringify(informal.body));
+  assert.deepEqual([informal.body.stock, informal.body.cost, informal.body.non_deductible_cost], [2, 5000, 5000]);
+  assert.equal((await call('POST', endpoint, { qty: 2, date, doc_type: 'factura', net: 20000, iva_credit: true })).status, 400);
+  assert.equal((await call('GET', `/api/items/${item.id}`)).body.stock, 2);
+  const formal = await call('POST', endpoint, { qty: 2, date, doc_type: 'factura', net: 20000, iva_credit: true, folio: '778' });
+  assert.deepEqual([formal.body.stock, formal.body.cost, formal.body.non_deductible_cost], [4, 7500, 2500]);
+  const expense = (await call('GET', `/api/expenses?from=${date}&to=${date}`)).body.find((e) => e.inventory_item_id === item.id && e.doc_type === 'sin_documento');
+  assert.deepEqual([expense.iva, expense.iva_credit, expense.deductible, expense.inventory_qty], [0, 0, 0, 2]);
+  assert.equal((await call('PUT', `/api/expenses/${expense.id}`, { total: 1 })).status, 400);
+  assert.equal((await call('DELETE', `/api/expenses/${expense.id}`)).status, 400);
+  const invoice = await call('POST', '/api/invoices', { lines: [{ item_id: item.id }] });
+  assert.equal(invoice.status, 200);
+  assert.deepEqual([invoice.body.lines[0].unit_cost, invoice.body.lines[0].non_deductible_cost, invoice.body.tax], [7500, 2500, 1900]);
+  const summary = (await call('GET', '/api/tax/month?period=' + initial.period)).body;
+  assert.equal(summary.compras.undocumented - initial.compras.undocumented, 10000);
+  assert.equal(summary.compras.with_credit - initial.compras.with_credit, 23800);
+  assert.equal(summary.iva_credito - initial.iva_credito, 0);
+  assert.equal(summary.compras_sin_conciliar - initial.compras_sin_conciliar, 1);
+  assert.equal(summary.resultado.gastos - initial.resultado.gastos, 0);
+  assert.equal(summary.resultado.costo_no_deducible - initial.resultado.costo_no_deducible, 2500);
+  assert.equal(summary.resultado.costo_ventas - initial.resultado.costo_ventas, 5000);
+});
+
+test('fixsum: crear repuesto en una orden guarda stock y gasto de forma atómica', async () => {
+  const customer = (await call('POST', '/api/customers', { first_name: 'Prueba stock' })).body;
+  const ticket = (await call('POST', '/api/tickets', { customer_id: customer.id, issue: 'Pantalla rota' })).body;
+  const endpoint = `/api/tickets/${ticket.id}/new-item`;
+  const item = { name: 'Repuesto OT atómico', sku: 'FIXSUM-PART-TEST', kind: 'part', price: 19900, use_qty: 2 };
+  const purchase = { doc_type: 'sin_documento', date: '2026-10-22', qty: 1, total: 10000 };
+  assert.equal((await call('POST', endpoint, { item, purchase })).status, 400);
+  assert.deepEqual((await call('GET', '/api/items?q=FIXSUM-PART-TEST')).body, []);
+  const accepted = await call('POST', endpoint, { item, purchase: { ...purchase, qty: 3, total: 30000 } });
+  assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
+  const [line] = accepted.body.items;
+  assert.deepEqual([line.qty, line.non_deductible_cost], [2, 10000]);
+  assert.equal((await call('GET', `/api/items/${line.item_id}`)).body.stock, 1);
+  const rows = (await call('GET', '/api/expenses?from=2026-10-22&to=2026-10-22')).body.filter((row) => row.inventory_item_id === line.item_id);
+  assert.equal(rows.length, 1);
+  const po = (await call('POST', '/api/purchase-orders', { lines: [{ item_id: line.item_id, qty: 2, unit_cost: 5000 }] })).body;
+  const receive = `/api/purchase-orders/${po.id}/receive`;
+  const poLine = po.lines[0].id;
+  assert.equal((await call('POST', receive, { lines: [{ line_id: poLine, qty: 1 }, { line_id: poLine, qty: 2 }] })).status, 400);
+  assert.equal((await call('GET', `/api/items/${line.item_id}`)).body.stock, 1);
+  const received = await call('POST', receive, { supplier_purchase: { ...purchase, qty: 100, total: 15000 } });
+  assert.equal(received.body.status, 'received');
+  assert.equal((await call('GET', `/api/items/${line.item_id}`)).body.stock, 3);
+});
+
+test('fixsum: una venta de orden aplica el abono y cobra solo el saldo confirmado', async () => {
+  const customer = (await call('POST', '/api/customers', { first_name: 'Prueba abono' })).body;
+  const order = (await call('POST', '/api/tickets', { customer_id: customer.id, estimate: 25000, deposit: { amount: 5000 } })).body;
+  const basePath = `/api/tickets/${order.id}`;
+  assert.equal((await call('POST', basePath + '/deposits', { amount: 1000, method: 'unknown' })).status, 400);
+  const preview = (await call('GET', basePath + '/invoice-preview')).body;
+  assert.deepEqual(preview, { total: 25000, deposit_total: 5000, balance: 20000, excess: 0, line_count: 1 });
+  assert.equal((await call('POST', basePath + '/invoice', { expected_balance: 21000 })).status, 409);
+  const partial = await call('POST', basePath + '/invoice', { expected_balance: preview.balance, payments: [{ amount: 7000, method: 'transfer' }] });
+  assert.equal(partial.status, 200);
+  assert.deepEqual([partial.body.deposit_total, partial.body.paid, partial.body.balance, partial.body.status], [5000, 12000, 13000, 'partial']);
+  const final = await call('POST', `/api/invoices/${partial.body.id}/payments`, { amount: 13000, method: 'cash' });
+  assert.deepEqual([final.body.deposit_total, final.body.paid, final.body.balance, final.body.status], [5000, 25000, 0, 'paid']);
 });
 
 test('chile: helpers de IVA', () => {
@@ -402,6 +837,99 @@ test('chile: migración de estados de OT existentes', () => {
     assert.deepEqual(tickets.map(t => [t.status, t.closed_at]), [
       ['Listo para retiro', null], ['Entregado', '2026-11-01'], ['En revisión externa', null],
     ]);
+  `], { cwd: path.resolve(__dirname, '..') });
+});
+
+test('seguridad: restaura una copia antigua antes de migrar y rotar claves', () => {
+  const { execFileSync } = require('node:child_process');
+  execFileSync(process.execPath, ['--no-warnings', '-e', `
+    const assert = require('node:assert/strict');
+    const crypto = require('node:crypto');
+    const path = require('node:path');
+    const { nodeDriver } = require('./src/drivers/node');
+    const { setDriver, migrate, run, get, all } = require('./src/db');
+    const { handle } = require('./src/app');
+    const auth = require('./src/auth');
+    const original = nodeDriver(':memory:');
+    setDriver(original);
+    const execute = original.exec;
+    original.exec = (sql) => {
+      if (sql.trim().startsWith('ALTER TABLE api_keys ADD COLUMN profile')) throw new Error('límite de migración ficticio');
+      return execute(sql);
+    };
+    assert.throws(migrate, /límite de migración ficticio/);
+    original.exec = execute;
+    const owner = auth.saveUser({ name: 'Dueña', email: 'duena@example.invalid', password: 'contraseña-ficticia', role: 'admin' });
+    const oldApiKey = 'orp_marcador-ficticio-de-integracion';
+    run('INSERT INTO api_keys (name, prefix, key_hash) VALUES (?, ?, ?)', 'Antigua', 'orp_mar', crypto.createHash('sha256').update(oldApiKey).digest('hex'));
+    run("INSERT INTO customers (id, first_name) VALUES (1, 'Ana')");
+    const oldCode = 'MARCADOR-ANTIGUO-FICTICIO';
+    run("INSERT INTO tickets (id, number, customer_id, status, tracking_code, passcode) VALUES (1, 'OT-1', 1, 'Nuevo', 'a', ?), (2, 'OT-2', 1, 'Cancelado', 'b', ?)", oldCode, oldCode);
+    const backup = path.join(process.env.DATA_DIR, 'copia-restaurada.db');
+    run('VACUUM INTO ?', backup);
+    const restored = nodeDriver(backup);
+    setDriver(restored);
+    assert.equal(get('PRAGMA integrity_check').integrity_check, 'ok');
+    assert.equal(get('SELECT passcode FROM tickets WHERE id = 1').passcode, oldCode);
+    migrate();
+    assert.equal(auth.checkApiKey(oldApiKey).scopes.every((scope) => scope.endsWith(':read')), true);
+
+    const request = async (method, url, body, headers = {}) => {
+      const tick = auth.makeSession(owner.id);
+      const response = await handle(new Request('http://localhost' + url, {
+        method, headers: { cookie: 'orp_session=' + tick, ...headers }, body: body && JSON.stringify(body),
+      }));
+      return { status: response.status, body: await response.json(), headers: response.headers };
+    };
+    const maintenance = '/api/device-passcodes/maintenance';
+    const reveal = '/api/device-passcodes/1/reveal';
+    const k1 = 'first:' + '17'.repeat(32);
+    const k2 = 'second:' + '27'.repeat(32);
+    process.env.DEVICE_PASSCODE_KEYS = k1;
+    (async () => {
+      const before = await request('GET', '/api/tickets/1');
+      assert.equal(JSON.stringify(before).includes(oldCode), false);
+      const legacyTrack = await request('GET', '/api/track/a');
+      assert.equal(legacyTrack.status, 200);
+      assert.ok(Date.parse(legacyTrack.body.expires_at) > Date.now());
+      run("UPDATE tickets SET tracking_expires_at='2000-01-01T00:00:00Z' WHERE id=1");
+      assert.equal((await request('GET', '/api/track/a')).status, 410);
+      assert.equal((await request('POST', reveal)).status, 404);
+      const { legacy_active, closed_to_clear, snapshot } = (await request('GET', maintenance)).body;
+      assert.deepEqual([legacy_active, closed_to_clear], [1, 1]);
+      assert.equal((await request('POST', maintenance, { snapshot })).status, 409);
+      assert.equal(get('SELECT passcode FROM tickets WHERE id = 1').passcode, oldCode);
+      assert.equal((await request('POST', maintenance, { snapshot, restoration_verified: true })).status, 200);
+      assert.deepEqual(all('SELECT passcode FROM tickets ORDER BY id').map((row) => row.passcode), ['', '']);
+      const encrypted = get('SELECT * FROM ticket_passcodes');
+      assert.equal(encrypted.key_id, 'first');
+      assert.equal(JSON.stringify(encrypted).includes(oldCode), false);
+      assert.equal((await request('POST', reveal)).body.passcode, oldCode);
+
+      process.env.DEVICE_PASSCODE_KEYS = k2;
+      const pending = (await request('GET', maintenance)).body;
+      assert.equal(pending.encrypted_to_rotate, 1);
+      assert.equal((await request('POST', maintenance, { snapshot: pending.snapshot, restoration_verified: true })).status, 503);
+      assert.equal(get('SELECT key_id FROM ticket_passcodes').key_id, 'first');
+      process.env.DEVICE_PASSCODE_KEYS = k2 + ',' + k1;
+      assert.equal((await request('POST', maintenance, { snapshot: pending.snapshot, restoration_verified: true })).status, 200);
+      assert.equal(get('SELECT key_id FROM ticket_passcodes').key_id, 'second');
+      process.env.DEVICE_PASSCODE_KEYS = k2;
+      assert.equal((await request('POST', reveal)).body.passcode, oldCode);
+      assert.equal(original.get('SELECT passcode FROM tickets WHERE id = 1', []).passcode, oldCode);
+
+      const rpc = { jsonrpc: '2.0', id: 1, method: 'tools/list' };
+      const headers = { accept: 'application/json, text/event-stream', 'content-type': 'application/json' };
+      assert.equal((await request('POST', '/mcp/' + oldApiKey, rpc, headers)).status, 401);
+      process.env.MCP_LEGACY_URL_UNTIL = new Date(Date.now() + 86400000).toISOString();
+      const compatible = await request('POST', '/mcp/' + oldApiKey, rpc, headers);
+      assert.equal(compatible.status, 200);
+      assert.ok(compatible.headers.get('sunset'));
+      assert.ok(compatible.body.result.tools.length);
+      assert.ok(compatible.body.result.tools.every((tool) => tool.annotations.readOnlyHint));
+      process.env.MCP_LEGACY_URL_UNTIL = new Date(Date.now() - 86400000).toISOString();
+      assert.equal((await request('POST', '/mcp/' + oldApiKey, rpc, headers)).status, 401);
+    })().catch((error) => { console.error(error); process.exitCode = 1; });
   `], { cwd: path.resolve(__dirname, '..') });
 });
 
@@ -482,10 +1010,10 @@ test('chile: boleta y factura', async () => {
   assert.equal(businessSale.status, 200);
   assert.deepEqual([businessSale.body.doc_type, businessSale.body.customer_id], ['factura', emp.id]);
 
-  const key = (await call('POST', '/api/api-keys', { name: 'prueba de facturas' })).body.key;
+  const key = (await call('POST', '/api/api-keys', { name: 'prueba de facturas', profile: 'operate' })).body.key;
   const client = new Client({ name: 'test', version: '1' });
   try {
-    await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp/${key}`)));
+  await client.connect(mcpTransport(key));
     const customer = await client.callTool({ name: 'create_customer', arguments: { first_name: 'MCP', rut: '12.345.678-5', giro: 'Reparación' } });
     assert.equal(customer.structuredContent?.rut, '12345678-5');
     const invoice = await client.callTool({ name: 'create_invoice', arguments: {
@@ -505,7 +1033,7 @@ test('chile: gastos', async () => {
     return r.body;
   };
   const rent = await create({ date: '2026-10-05', category: 'Arriendo', doc_type: 'factura', net: 500000 });
-  assert.deepEqual([rent.net, rent.iva, rent.total, rent.iva_credit], [500000, 95000, 595000, 1]);
+  assert.deepEqual([rent.net, rent.iva, rent.total, rent.iva_credit], [500000, 95000, 595000, 0]);
   const invoice = await create({ date: '2026-10-06', doc_type: 'factura', total: 11900, supplier_name: 'Proveedor', supplier_rut: '76.086.428-5' });
   assert.deepEqual([invoice.net, invoice.iva, invoice.supplier_rut], [10000, 1900, '76086428-5']);
   const receipt = await create({ date: '2026-10-07', doc_type: 'boleta', total: 8990, iva_credit: 1 });
@@ -579,6 +1107,14 @@ test('chile: honorarios', async () => {
   assert.equal(created.status, 200, JSON.stringify(created.body));
   const h = created.body;
   assert.deepEqual([h.retention_rate, h.retention, h.net_paid, h.provider_rut], [15.25, 15250, 84750, '11111111-1']);
+  for (const [date, retention] of [['2025-01-01', 14500], ['2027-01-01', 16000], ['2028-01-01', 17000]]) {
+    assert.equal((await call('POST', '/api/honorarios', { ...payload, date })).body.retention, retention);
+  }
+  const provider = (await call('POST', '/api/honorarios', { ...payload, date: '2027-02-01', retention_mode: 'emisor' })).body;
+  assert.deepEqual([provider.retention, provider.provider_ppm, provider.net_paid], [0, 16000, 100000]);
+  assert.equal((await call('PUT', `/api/honorarios/${provider.id}`, { date: '2028-02-01' })).body.provider_ppm, 17000);
+  assert.equal((await call('POST', '/api/honorarios', { ...payload, retention_rate: 12 })).status, 400);
+  assert.equal((await call('POST', '/api/honorarios', { ...payload, retention_rate: 12, retention_reason: 'Respaldo ficticio' })).body.retention, 12000);
   assert.equal((await call('PUT', '/api/settings', { honorarios_retention_rate: -1 })).status, 400);
   assert.equal((await call('PUT', '/api/settings', { honorarios_retention_rate: 16 })).status, 200);
   try {
@@ -587,7 +1123,7 @@ test('chile: honorarios', async () => {
     assert.equal((await call('GET', '/api/honorarios?to=2026-10-14')).body.some((x) => x.id === h.id), false);
     const updated = await call('PUT', `/api/honorarios/${h.id}`, { description: 'Editado', gross: 200000, id: 9999 });
     assert.deepEqual([updated.body.id, updated.body.retention_rate, updated.body.retention], [h.id, 15.25, 30500]);
-    const fresh = await call('POST', '/api/honorarios', payload);
+    const fresh = await call('POST', '/api/honorarios', { ...payload, date: '2027-01-15' });
     assert.deepEqual([fresh.body.retention_rate, fresh.body.retention], [16, 16000]);
     assert.equal((await call('POST', '/api/honorarios', { ...payload, provider_rut: '1-1' })).status, 400);
     assert.equal((await call('POST', '/api/honorarios', { ...payload, gross: 0 })).status, 400);
@@ -619,6 +1155,11 @@ test('chile: sueldos', async () => {
 
   const data = { ...start, mode: 'avanzado', gross_salary: 1000000, non_taxable: 50000,
     employee_rut: '12.345.678-5', contract_type: 'indefinido', impuesto_unico: 2000 };
+  assert.equal((await call('POST', '/api/payroll/preview', data)).status, 400);
+  const parameters = { source: 'Prueba ficticia', uf_value: 40000, tope_imponible_uf: 90, tope_cesantia_uf: 135.2 };
+  for (const period of [data.period, '2026-07', '2026-08']) assert.equal((await call('PUT', '/api/fiscal-parameters/' + period, parameters)).status, 200);
+  const [july, august] = await Promise.all(['2026-07', '2026-08'].map((period) => call('POST', '/api/payroll/preview', { ...data, period })));
+  assert.deepEqual([july.body.aporte_empleador, july.body.sis, august.body.aporte_empleador, august.body.sis], [10000, 16200, 35000, 0]);
   const preview = await call('POST', '/api/payroll/preview', data);
   assert.equal(preview.status, 200);
   const advanced = await call('POST', '/api/payroll', { ...data, employer_cost: 1, breakdown: { injected: true } });
@@ -640,7 +1181,7 @@ test('chile: sueldos', async () => {
     const edit = await call('PUT', `/api/payroll/${saved.id}`, { notes: 'Editado', id: simple.body.id });
     assert.equal(edit.body.id, saved.id);
     assert.deepEqual(edit.body.breakdown, saved.breakdown);
-    assert.equal((await call('POST', '/api/payroll/preview', data)).body.sis, 10000);
+    assert.equal((await call('POST', '/api/payroll/preview', data)).body.sis, 0);
   } finally {
     await call('PUT', '/api/settings', { payroll_rates: { sis: 0 } });
   }
@@ -653,94 +1194,336 @@ test('chile: sueldos', async () => {
   assert.equal((await call('DELETE', `/api/payroll/${simple.body.id}`)).status, 404);
 });
 
-test('chile: f29 mensual', async () => {
+test('chile: caja, documentos externos, remanente e imputación de PPM', async () => {
   assert.equal((await call('POST', '/api/login', { email: 'o@x.com', password: 'password123' })).status, 200);
-  const report = await call('GET', '/api/tax/month');
-  assert.equal(report.status, 200, JSON.stringify(report.body));
-  const before = report.body;
-  const period = before.period;
-  assert.match(period, /^\d{4}-(0[1-9]|1[0-2])$/);
-  const month = () => call('GET', `/api/tax/month?period=${period}`).then((r) => r.body);
-  const sale = await call('POST', '/api/invoices', { lines: [{ description: 'Pantalla', unit_price: 119000, unit_cost: 50000, taxable: 1 }] });
-  assert.equal(sale.status, 200);
-  assert.equal((await call('POST', '/api/expenses', { date: `${period}-01`, doc_type: 'factura', net: 10000 })).status, 200);
-  let after = await month();
-  assert.equal(after.iva_debito - before.iva_debito, 19000);
-  assert.equal(after.iva_credito - before.iva_credito, 1900);
-  assert.equal(after.ppm_base - before.ppm_base, 100000);
-  assert.equal(after.ppm - before.ppm, 250);
-  assert.equal(after.resultado.costo_ventas - before.resultado.costo_ventas, 50000);
-  assert.equal(after.resultado.gastos - before.resultado.gastos, 10000);
-  assert.equal((await call('POST', `/api/invoices/${sale.body.id}/void`, {})).status, 200);
-  after = await month();
-  assert.equal(after.iva_debito - before.iva_debito, 0);
-  assert.equal(after.anuladas - before.anuladas, 1);
-  assert.equal(after.ppm_base, before.ppm_base);
-  assert.equal(after.resultado.costo_ventas, before.resultado.costo_ventas);
-
-  const customer = await call('POST', '/api/customers', { first_name: 'Empresa F29', rut: '76.086.428-5', giro: 'Comercio' });
-  const mixed = await call('POST', '/api/invoices', { customer_id: customer.body.id, doc_type: 'factura', discount: 1690, lines: [
-    { description: 'Repuesto', unit_price: 11900, taxable: 1 }, { description: 'Servicio', unit_price: 5000, taxable: 0 },
-  ] });
-  assert.equal(mixed.status, 200);
-  const withMixed = await month();
-  assert.equal(withMixed.ventas.exento - after.ventas.exento, mixed.body.exempt);
-  assert.equal(withMixed.ventas.facturas.iva - after.ventas.facturas.iva, 1710);
-  assert.equal(withMixed.ventas.facturas.count - after.ventas.facturas.count, 1);
-  assert.equal(withMixed.ventas.boletas.count, after.ventas.boletas.count);
-
-  const october = (await call('GET', '/api/tax/month?period=2026-10')).body;
-  assert.ok(october.retencion_honorarios >= 30500);
-  assert.ok(october.impuesto_unico >= 2000);
-  assert.ok(october.compras.iva >= 19000);
-  assert.equal(october.total_f29, october.iva_a_pagar + october.ppm + october.retencion_honorarios + october.impuesto_unico);
-  assert.equal((await call('POST', '/api/expenses', { date: '2001-01-10', doc_type: 'factura', net: 10000 })).status, 200);
-  const feb = (await call('GET', '/api/tax/month?period=2001-02')).body;
-  assert.deepEqual([feb.remanente_anterior, feb.iva_a_pagar, feb.remanente_siguiente], [1900, 0, 1900]);
+  const parameters = { regime: '14D3', ppm_bracket: 'hasta_50000', reduced_idpc: true, source: 'Antecedentes ficticios' };
+  assert.equal((await call('PUT', '/api/fiscal-parameters/2026', parameters)).status, 200);
+  const month = async (period) => (await call('GET', '/api/tax/month?period=' + period)).body;
+  const year = async (value) => (await call('GET', '/api/tax/year?year=' + value)).body;
+  const before = await year(2026);
+  assert.equal((await call('PUT', '/api/fiscal-parameters/2027', { ...parameters, regime: '14D8' })).status, 200);
+  assert.deepEqual(await year(2026), before);
+  assert.equal((await year(2027)).meses[0].ppm_rate, 0.2);
+  assert.equal((await year(2026)).meses[11].ppm_rate, 0.125);
+  assert.equal((await year(2026)).meses[11].total_f29, null);
   assert.equal((await call('GET', '/api/tax/month?period=2001-13')).status, 400);
-  assert.equal((await call('PUT', '/api/settings', { tax_regime: 'invalid' })).status, 400);
-  assert.equal((await call('PUT', '/api/settings', { tax_start_period: '2001-13' })).status, 400);
-  assert.equal((await call('PUT', '/api/settings', { tax_start_period: '2001-03', iva_remanente_inicial: 500 })).status, 200);
+  for (const value of ['2001.5', '10000', '1e3']) assert.equal((await call('GET', '/api/tax/year?year=' + value)).status, 400);
+
+  const current = (await call('GET', '/api/tax/month')).body.period;
+  const sale = await call('POST', '/api/invoices', { lines: [{ description: 'Pantalla de prueba', unit_price: 119000, taxable: 1 }] });
+  assert.equal(sale.status, 200);
+  const original = await month(current);
+  assert.ok(original.ventas_sin_conciliar > 0);
+  const document = { direction: 'venta', type: 'boleta', date: '2026-12-15', issuer_rut: '76.086.428-5', folio: '82002601', iva: 19000, invoice_id: sale.body.id };
+  const postDocument = (payload) => call('POST', '/api/tax/documents', payload);
+  const registered = await postDocument(document);
+  assert.equal(registered.status, 200, JSON.stringify(registered.body));
+  assert.equal((await month('2026-12')).iva_debito, 0);
+  assert.equal((await postDocument({ ...document, iva: 1 })).status, 409);
+  assert.equal((await postDocument({ ...document, reconciled: true })).body.id, registered.body.id);
+  const postMovement = (payload) => call('POST', '/api/tax/movements', payload);
+  const expense = (await call('POST', '/api/expenses', { date: '2026-12-13', doc_type: 'factura', net: 300000, iva_credit: true, folio: '82002609' })).body;
+  assert.equal((await postDocument({ direction: 'compra', type: 'factura', date: expense.date, issuer_rut: '12.345.678-5',
+    folio: '82002609', iva: 57000, expense_id: expense.id, reconciled: true })).status, 200);
+  const payment = { kind: 'pago_proveedor', date: '2026-12-20', expense_id: expense.id, amount: 119000, reference: 'transferencia-ficticia-2026-12' };
+  const paid = await postMovement(payment);
+  assert.equal(paid.status, 200, JSON.stringify(paid.body));
+  assert.equal((await postMovement(payment)).body.id, paid.body.id);
+  assert.equal((await postMovement({ ...payment, reference: 'otro', amount: 238001 })).status, 400);
+  const december = await month('2026-12');
+  assert.deepEqual([december.iva_debito, december.iva_credito, december.remanente_siguiente, december.renta.pagados, december.ppm_pagado], [19000, 57000, 38000, 100000, 0]);
+  assert.equal((await month('2027-01')).remanente_anterior, null);
+  for (const [date, amount] of [['2027-01-01', 70000], ['2027-02-01', 71000]]) {
+    assert.equal((await postMovement({ kind: 'utm', date, amount, reference: 'Valores ficticios' })).status, 200);
+  }
+  assert.deepEqual([(await month('2027-01')).remanente_anterior, (await month('2027-01')).reajuste_remanente], [38543, 543]);
+  assert.equal((await postMovement({ kind: 'ppm_pagado', date: '2026-12-20', amount: 75, reference: 'F29 ficticio' })).status, 200);
+  const annual = await year(2026);
+  assert.equal(annual.ppm_pagado, 75);
+  assert.equal(annual.saldo_estimado, annual.idpc - 75);
+  assert.equal((await call('POST', '/api/invoices/' + sale.body.id + '/void', {})).status, 200);
+  assert.equal((await month('2026-12')).iva_debito, 19000);
+});
+
+test('chile: los cobros y reversas de enero conservan la venta original de diciembre', () => {
+  require('node:child_process').execFileSync(process.execPath, ['--no-warnings', '-e', `
+    const assert = require('node:assert/strict');
+    const db = require('./src/db');
+    db.setDriver(require('./src/drivers/node').nodeDriver(':memory:'));
+    db.migrate();
+    const S = require('./src/services');
+    const F = require('./src/finance');
+    const L = require('./src/fiscal-ledger');
+    const P = require('./src/fiscal-parameters');
+    const actor = require('./src/auth').saveUser({ name:'Contadora',email:'ejemplo@example.invalid',password:'ficticia-012345',role:'admin' });
+    for (const year of ['2026','2027']) P.save(year, { regime:'14D3', ppm_bracket:'inicio', reduced_idpc:true, source:'Ficticio' }, actor);
+    const item = S.saveItem({ name:'Repuesto', price:119000 }, null, actor);
+    S.recordItemPurchase(item.id, { qty:2, net:80000, date:'2026-12-10', doc_type:'factura', folio:'11', iva_credit:true }, actor);
+    const expense = F.listExpenses().find((r) => r.inventory_item_id === item.id);
+    L.movement({ kind:'pago_proveedor', date:'2026-12-12', amount:47600, expense_id:expense.id, reference:'pago parcial compra' }, actor);
+    S.recordItemPurchase(item.id, { qty:1, net:40000, date:'2027-01-10', doc_type:'factura', folio:'12', iva_credit:true }, actor);
+    const sale = S.createInvoice({ lines:[{ item_id:item.id }] }, actor);
+    db.run('UPDATE invoices SET created_at=? WHERE id=?','2026-12-28T16:00:00Z',sale.id);
+    const original = L.document({direction:'venta',type:'boleta',date:'2026-12-28',issuer_rut:'76.086.428-5',folio:'15',iva:19000,reconciled:true,invoice_id:sale.id},actor);
+    for (const day of ['2027-01-05','2027-01-06']) {
+      const current = S.recordPayment({ invoice_id:sale.id, amount:59500 }, actor);
+      db.run('UPDATE payments SET created_at=? WHERE id=?',day+'T16:00:00Z',current.payments.at(-1).id);
+    }
+    const december=F.taxMonth('2026-12');
+    const january=F.taxMonth('2027-01');
+    assert.deepEqual([december.resultado.ingresos_netos,december.iva_debito,december.caja.received,december.renta.pagados], [100000,19000,0,40000]);
+    assert.deepEqual([january.caja.received,january.renta.percibidos,january.renta.pagados,january.ppm,january.ppm_pagado], [119000,100000,0,125,0]);
+    L.movement({kind:'ppm_pagado',date:'2027-01-12',tax_period:'2026-12',amount:15,reference:'F29 ficticio'},actor);
+    assert.equal(F.taxMonth('2026-12').ppm_pagado,15);
+    assert.equal(F.taxMonth('2027-01').caja.paid,15);
+    const closing = L.close('2026-12',{source:'Revisión de prueba'},actor);
+    assert.equal(L.close('2026-12',{source:'Revisión de prueba'},actor).id,closing.id);
+    S.voidInvoice(sale.id,actor);
+    S.voidInvoice(sale.id,actor);
+    db.run('UPDATE invoices SET voided_at=? WHERE id=?','2027-01-20T16:00:00Z',sale.id);
+    assert.equal(S.getItem(item.id).stock,3);
+    assert.equal(F.taxMonth('2026-12').resultado.ingresos_netos,100000);
+    assert.equal(S.report({from:'2026-12-01',to:'2026-12-31'}).sales.net_revenue,100000);
+    assert.equal(F.taxMonth('2027-01').resultado.ingresos_netos,-100000);
+    assert.equal(F.taxMonth('2027-01').iva_debito,0);
+    L.document({direction:'venta',type:'nota_credito',date:'2027-01-20',issuer_rut:'76.086.428-5',folio:'16',iva:19000,reconciled:true,reference_id:original.id},actor);
+    L.movement({kind:'devolucion_venta',date:'2027-01-20',amount:119000,reference:'devolución ficticia',invoice_id:sale.id},actor);
+    assert.deepEqual([F.taxMonth('2027-01').caja.paid,F.taxMonth('2027-01').renta.percibidos,F.taxMonth('2027-01').iva_debito], [119015,0,-19000]);
+    assert.deepEqual([L.closings('2026-12')[0].summary.iva_debito,L.closings('2026-12')[0].summary.ingreso_comercial], [19000,100000]);
+  `], { stdio: 'inherit' });
+});
+
+test('privacidad: firmas, enlaces y solicitudes distinguen a clientes con el mismo teléfono', async () => {
+  await call('POST', '/api/login', { email: 'o@x.com', password: 'password123' });
+  const settings = (await call('GET', '/api/settings')).body;
+  const first = (await call('POST', '/api/customers', { first_name: 'Cliente para conservar', phone: '555010363', rut: '12.345.678-5', giro: 'Comercio' })).body;
+  const second = (await call('POST', '/api/customers', { first_name: 'Cliente para anonimizar', phone: first.phone })).body;
   try {
-    const apr = (await call('GET', '/api/tax/month?period=2001-04')).body;
-    assert.equal(apr.remanente_anterior, 500);
+    await call('PUT', '/api/settings', { terms: 'Condiciones A ficticias', tracking_days: 30, privacy_notice: '<b>Aviso ficticio</b>' });
+    const signed = (await call('POST', '/api/tickets', { customer_id: first.id, issue: 'FALLA-PRIVADA-FICTICIA' })).body;
+    const ticketPath = `/api/tickets/${signed.id}`;
+    const track = '/api/track/' + signed.tracking_code;
+    const sign = { signature: 'data:image/png;base64,ZmFrZQ==', accepted_terms: 'Condiciones A ficticias' };
+    assert.match(signed.tracking_code, /^[a-f0-9]{32}$/);
+    assert.equal((await call('PUT', ticketPath, sign)).status, 200);
+    await call('PUT', '/api/settings', { terms: 'Condiciones B ficticias' });
+    assert.equal((await call('PUT', ticketPath, sign)).status, 409);
+    const detail = (await call('GET', ticketPath)).body;
+    assert.equal(detail.accepted_terms, sign.accepted_terms);
+    const js = await (await fetch(base + '/app.js')).text();
+    const print = js.slice(js.indexOf('function ticketReceipt('), js.indexOf('function docHead('));
+    const receipt = runInNewContext(print + '\nticketReceipt(ticket, trackUrl)', { ticket: detail, trackUrl: track,
+      esc: String, d: String, dt: String, money: String, docHead: String, S: { terms: 'Condiciones B ficticias' } });
+    assert.match(receipt, /Condiciones A ficticias/);
+    assert.doesNotMatch(receipt, /Condiciones B ficticias/);
+    assert.doesNotMatch(JSON.stringify((await call('GET', track, null, { cookie: '' })).body), /FALLA-PRIVADA|signature|customer/);
+    assert.equal((await call('PUT', ticketPath, { status: 'Cancelado' })).status, 200);
+    assert.equal((await call('GET', track, null, { cookie: '' })).body.status, 'Cancelado');
+    const renewed = (await call('POST', ticketPath + '/tracking', { action: 'renew' })).body;
+    assert.equal((await call('GET', track, null, { cookie: '' })).status, 404);
+    assert.equal((await call('POST', ticketPath + '/tracking', { action: 'revoke' })).status, 200);
+    assert.equal((await call('GET', '/api/track/' + renewed.tracking_code, null, { cookie: '' })).status, 410);
+    const notice = await fetch(base + '/privacidad');
+    assert.match(await notice.text(), /&lt;b&gt;Aviso ficticio/);
+    const create = async (id) => (await call('POST', `/api/customers/${id}/privacy`, { kind: 'supresion' })).body;
+    const [hold, request] = await Promise.all([create(first.id), create(second.id)]);
+    const root = `/api/privacy-requests/${request.id}`;
+    assert.equal((await call('PUT', root, { action: 'acknowledge' })).status, 200);
+    assert.equal((await call('PUT', root, { action: 'verify' })).status, 200);
+    assert.equal((await call('PUT', root, { action: 'extend', communicated: true })).status, 200);
+    assert.equal((await call('PUT', root, { action: 'extend', communicated: true })).status, 400);
+    const sale = (await call('POST', '/api/invoices', { customer_id: second.id, lines: [{ description: 'Servicio ficticio', unit_price: 11900 }] })).body;
+    assert.equal((await call('GET', root + '/anonymize')).body.invoices_preserved, 1);
+    assert.equal((await call('POST', root + '/anonymize', { customer_id: first.id, backup_verified: true })).status, 409);
+    assert.equal((await call('POST', root + '/anonymize', { customer_id: second.id, backup_verified: true })).status, 200);
+    assert.equal((await call('GET', `/api/customers/${first.id}`)).body.phone, first.phone);
+    assert.equal((await call('GET', `/api/customers/${second.id}`)).body.phone, '');
+    assert.equal((await call('GET', `/api/invoices/${sale.id}`)).body.total, 11900);
+    assert.equal((await call('GET', `/api/privacy-requests/${hold.id}/anonymize`)).body.can_anonymize, false);
+    assert.equal((await call('PUT', root, { action: 'resolve', resolution: 'Supresión de contacto y perfil', delivery: 'Canal verificado' })).status, 200);
   } finally {
-    await call('PUT', '/api/settings', { tax_start_period: '', iva_remanente_inicial: 0 });
+    await call('PUT', '/api/settings', { terms: settings.terms, tracking_days: settings.tracking_days, privacy_notice: settings.privacy_notice });
   }
 });
 
-test('chile: estimación anual de renta', async () => {
-  assert.equal((await call('POST', '/api/login', { email: 'o@x.com', password: 'password123' })).status, 200);
-  const rates = { tax_regime: '14D3', idpc_rate: 12.5, ppm_rate: 0.25 };
-  assert.equal((await call('PUT', '/api/settings', rates)).status, 200);
-  const taxSettings = await call('GET', '/api/settings');
-  assert.deepEqual(taxSettings.body.tax_regime_defaults['14D8'], { ppm_rate: 0.2, idpc_rate: 0 });
-  const report = await call('GET', '/api/tax/year?year=2001');
-  assert.equal(report.status, 200, JSON.stringify(report.body));
-  const old = report.body;
-  assert.deepEqual([old.year, old.meses.length, old.ingresos_netos, old.gastos, old.renta_liquida_estimada, old.idpc],
-    [2001, 12, 0, 10000, -10000, 0]);
-  assert.equal(old.meses[11].period, '2001-12');
-  assert.equal(old.meses[11].remanente_siguiente, 1900);
-  const feb = await call('GET', '/api/tax/month?period=2001-02');
-  assert.deepEqual(old.meses[1], feb.body);
-  for (const year of ['2001.5', '10000', '1e3']) assert.equal((await call('GET', '/api/tax/year?year=' + year)).status, 400);
+test('operación: rollback de avisos, canales independientes, reintento y restauración WAL', () => {
+  require('node:child_process').execFileSync(process.execPath, ['--no-warnings', '-e', `
+    const assert = require('node:assert/strict');
+    const path = require('node:path');
+    const db = require('./src/db');
+    const { nodeDriver } = require('./src/drivers/node');
+    const original = path.join(process.env.DATA_DIR, 'outbox.db');
+    db.setDriver(nodeDriver(original));
+    db.migrate();
+    const S = require('./src/services');
+    const A = require('./src/auth');
+    let N = require('./src/notify');
+    const actor = A.saveUser({ name:'Dueña', email:'due@example.invalid', password:'ficticia-012345', role:'admin' });
+    const item = S.saveItem({ name:'Repuesto de prueba', stock:2, price:11900 }, null, actor);
+    const customer = S.saveCustomer({ first_name:'Cliente ficticio', email:'cliente@example.invalid', phone:'55501134' });
+    const ticket = S.createTicket({ customer_id:customer.id, items:[{ item_id:item.id }], deposit:{ amount:1900 } }, actor);
+    const sale = S.createInvoice({ ticket_id:ticket.id, payments:[{ amount:10000 }] }, actor);
+    process.env.RESEND_API_KEY = 'ficticio';
+    process.env.TWILIO_SID = 'ficticio';
+    process.env.TWILIO_TOKEN = 'ficticio';
+    process.env.TWILIO_FROM = 'ficticio';
+    process.env.NOTIFY_WEBHOOK_URL = 'https://avisos.example.invalid/privado';
+    const sent = [];
+    let retry = false;
+    globalThis.fetch = async (url, init) => {
+      sent.push({ url, key: init.headers['Idempotency-Key'], body: String(init.body) });
+      return new Response(null, { status: url.includes('twilio.com') || retry ? 204 : 500 });
+    };
+    const change = () => S.setTicketStatus({ ticket_id:ticket.id, status:'Listo para retiro' }, actor);
+    assert.throws(() => db.tx(() => { change(); throw Error('rollback'); }), /rollback/);
+    assert.equal(N.list(ticket.id).length, 0);
+    assert.equal(sent.length, 0);
+    change();
+    const backup = path.join(process.env.DATA_DIR, 'outbox-restored.db');
+    db.run('VACUUM INTO ?', backup);
+    db.setDriver(nodeDriver(backup));
+    assert.equal(db.get('PRAGMA integrity_check').integrity_check, 'ok');
+    assert.equal(S.getTicket(ticket.id).status, 'Listo para retiro');
+    assert.equal(S.getInvoice(sale.id).paid,11900);
+    assert.equal(S.getItem(item.id).stock,1);
+    delete require.cache[require.resolve('./src/notify')];
+    N = require('./src/notify');
+    (async () => {
+      await N.drain();
+      const results = Object.fromEntries(N.list(ticket.id).map((row) => [row.channel,row]));
+      assert.deepEqual([results.email.state, results.sms.state, results.webhook.state], ['failed','accepted','failed']);
+      assert.equal(results.webhook.error, 'Respuesta HTTP 500');
+      assert.doesNotMatch(JSON.stringify(results), /example.invalid/);
+      N.retry(results.webhook.id);
+      retry = true;
+      await N.drain();
+      const latest = N.list(ticket.id).find((row) => row.channel === 'webhook');
+      assert.deepEqual([latest.state,latest.attempts], ['accepted',2]);
+      const webhooks = sent.filter((row) => row.url.includes('avisos.example.invalid'));
+      assert.equal(webhooks[0].key,webhooks[1].key);
+      assert.doesNotMatch(webhooks[0].body, /cliente@example.invalid|55501134/);
+    })().catch((e) => { console.error(e); process.exitCode=1; });
+  `], { stdio: 'inherit' });
+});
 
-  const current = (await call('GET', '/api/tax/month')).body.period;
-  const url = '/api/tax/year?year=' + current.slice(0, 4);
-  const estimate = (await call('GET', url)).body;
-  assert.equal(estimate.ppm_acumulado, estimate.meses.reduce((sum, m) => sum + m.ppm, 0));
-  assert.equal(estimate.idpc, Math.round(Math.max(0, estimate.renta_liquida_estimada) * 0.125));
-  assert.equal(estimate.saldo_estimado, estimate.idpc - estimate.ppm_acumulado);
-  assert.equal((await call('PUT', '/api/settings', { tax_regime: '14D8' })).status, 200);
-  try {
-    const transparent = (await call('GET', url)).body;
-    assert.equal(transparent.idpc, 0);
-    assert.equal(transparent.saldo_estimado, -transparent.ppm_acumulado);
-    assert.match(transparent.nota_regimen, /Global Complementario/);
-  } finally {
-    await call('PUT', '/api/settings', rates);
-  }
+test('privacidad: reaplica una supresión registrada después de volver a un respaldo anterior', () => {
+  require('node:child_process').execFileSync(process.execPath, ['--no-warnings', '-e', `
+    const assert = require('node:assert/strict');
+    const db = require('./src/db');
+    const { nodeDriver } = require('./src/drivers/node');
+    const original = nodeDriver(':memory:');
+    db.setDriver(original);
+    db.migrate();
+    const actor = require('./src/auth').saveUser({ name:'Dueña',email:'duena@example.invalid',password:'ficticia-012345',role:'admin' });
+    const S = require('./src/services');
+    const P = require('./src/privacy');
+    const customer = S.saveCustomer({ first_name:'Marcador para supresión',phone:'5550102' });
+    const neighbour = S.saveCustomer({ first_name:'Otro cliente',phone:customer.phone });
+    const sale = S.createInvoice({ customer_id:customer.id,lines:[{ description:'Servicio ficticio',unit_price:11900 }] },actor);
+    const request = P.create(customer.id,{kind:'supresion'},actor);
+    P.review(request.id,{action:'verify'},actor);
+    const backup = require('node:path').join(process.env.DATA_DIR,'privacy-restored.db');
+    db.run('VACUUM INTO ?', backup);
+    const execute = () => P.anonymize(request.id,{ customer_id:customer.id,backup_verified:true },actor);
+    execute();
+    assert.equal(S.getCustomer(customer.id).phone,'');
+    db.setDriver(nodeDriver(backup));
+    assert.equal(S.getCustomer(customer.id).phone,customer.phone);
+    assert.equal(P.preview(request.id).can_anonymize,true);
+    execute();
+    assert.equal(S.getCustomer(customer.id).phone,'');
+    assert.equal(S.getCustomer(neighbour.id).phone,customer.phone);
+    assert.equal(S.getInvoice(sale.id).total,11900);
+  `], { stdio: 'inherit' });
+});
+
+test('seguimiento: la caída temporal ofrece reintento y el enlace revocado tiene su propio estado', async () => {
+  const js = await (await fetch(base + '/track.js')).text();
+  const controls = { appearance: {}, tracking: { setAttribute() {}, removeAttribute() {} }, 'tracking-retry': {} };
+  let next = () => Promise.reject(Error('Red ficticia interrumpida'));
+  const evaluate = runInNewContext(js.replace(/\nloadTracking\(\);\s*$/, '\nloadTracking;'), {
+    document: { getElementById: (id) => controls[id], activeElement: null },
+    AbortSignal, location: { pathname: '/track/ficticio' }, themeControl: () => '', fetch: () => next(),
+  });
+  await evaluate();
+  assert.match(controls.tracking.innerHTML, /temporalmente indisponible/);
+  assert.equal(typeof controls['tracking-retry'].onclick, 'function');
+  next = () => Promise.resolve(new Response(null, { status: 410 }));
+  await controls['tracking-retry'].onclick();
+  assert.match(controls.tracking.innerHTML, /Enlace sin vigencia/);
+  assert.doesNotMatch(controls.tracking.innerHTML, /Reintentar/);
+});
+
+test('demo: vitrina, acceso sin credenciales y orden aislada por navegador', () => {
+  const { execFileSync } = require('node:child_process');
+  execFileSync(process.execPath, ['--no-warnings', '-e', `
+    const assert = require('node:assert/strict');
+    process.argv.push('--demo');
+    const server = require('./server');
+    function browser() {
+      const cookies = new Map();
+      return (path, method = 'GET', payload, headers = {}) => {
+        const body = payload ? Buffer.from(JSON.stringify(payload)) : null;
+        const req = {
+          url: path, method, socket: { remoteAddress: '127.0.0.1' },
+          headers: { host: 'localhost:3100', cookie: [...cookies.values()].join('; '), ...headers },
+          async *[Symbol.asyncIterator]() { if (body) yield body; },
+        };
+        return new Promise((resolve) => {
+          let status, metadata;
+          server.emit('request', req, {
+            writeHead(code, values) { status = code; metadata = values; },
+            end(data) {
+              for (const raw of metadata['set-cookie'] || []) {
+                const value = raw.split(';')[0];
+                cookies.set(value.split('=')[0], value);
+              }
+              resolve({ status, headers: metadata, data: data.toString() });
+            },
+          });
+        });
+      };
+    }
+    (async () => {
+      const first = browser();
+      const second = browser();
+      const landing = await first('/');
+      assert.equal(landing.status, 200);
+      assert.match(landing.data, /Cotizar mi reparación/);
+      assert.ok(landing.headers['content-security-policy'].includes('frame-src https://www.google.com'));
+      for (const asset of ['fixsum-local.webp', 'fixsum-phone-screen.webp', 'fixsum-phone-body.webp']) {
+        assert.equal((await first('/' + asset)).headers['content-type'], 'image/webp');
+      }
+      assert.equal((await first('/api/me')).status, 401);
+      assert.equal((await first('/demo/entrar', 'POST', {}, { origin: 'https://otro.example' })).status, 403);
+      const visit = await first('/demo/orden');
+      assert.equal(visit.status, 303);
+      const publicUrl = '/api' + visit.headers.location;
+      assert.equal((await second(publicUrl)).status, 404);
+      assert.equal((await first('/api/me')).status, 401);
+      const sample = JSON.parse((await first(publicUrl)).data);
+      assert.equal(sample.customer_first_name, 'María');
+      assert.equal(sample.status, 'En reparación');
+      assert.ok(sample.updates.length);
+      assert.match((await first(visit.headers.location)).data, /track\.css/);
+      const signIn = await first('/demo/entrar', 'POST');
+      assert.equal(signIn.status, 303);
+      assert.equal(signIn.headers['set-cookie'].length, 2);
+      assert.equal(signIn.headers.location, '/taller');
+      assert.equal(JSON.parse((await first('/api/me')).data).role, 'manager');
+      assert.equal((await first('/api/settings', 'PUT', { store_name: 'Privado' })).status, 403);
+      const tickets = JSON.parse((await first('/api/tickets')).data);
+      const sameOrder = tickets.find((ticket) => ticket.number === sample.number);
+      assert.equal((await first('/api/tickets/' + sameOrder.id, 'PUT', { status: 'Listo para retiro' })).status, 200);
+      assert.equal(JSON.parse((await first(publicUrl)).data).status, 'Listo para retiro');
+      const another = await second('/demo/orden');
+      assert.equal(JSON.parse((await second('/api' + another.headers.location)).data).status, 'En reparación');
+      assert.equal((await second(publicUrl)).status, 404);
+      const options = JSON.parse((await second('/api/quotes/phones')).data).prices;
+      assert.ok(options.filter((p) => p.model === 'iPhone 13' && p.repair === 'Cambio de pantalla').length > 1);
+      assert.equal((await first('/mcp')).status, 404);
+    })().catch((error) => { console.error(error); process.exitCode = 1; });
+  `], { stdio: 'inherit' });
 });
 
 test('chile: datos de ejemplo de finanzas', () => {
@@ -774,7 +1557,8 @@ test('chile: datos de ejemplo de finanzas', () => {
       assert.deepEqual(payroll.map((p) => p.mode).sort(), ['avanzado', 'simple']);
       assert.ok(payroll.find((p) => p.mode === 'avanzado').breakdown.rates);
       const tax = F.taxMonth(period);
-      assert.equal(tax.iva_credito, expenses.reduce((sum, e) => sum + e.iva * e.iva_credit, 0));
+      assert.equal(tax.iva_credito, 0);
+        assert.ok(tax.compras_sin_conciliar > 0);
       assert.equal(tax.retencion_honorarios, fees[0].retention);
       assert.equal(tax.impuesto_unico, payroll.reduce((sum, p) => sum + p.impuesto_unico, 0));
       assert.equal(tax.resultado.gastos, expenses.reduce((sum, e) => sum + (e.deductible && !e.is_inventory ? (e.iva_credit ? e.net : e.total) : 0), 0));

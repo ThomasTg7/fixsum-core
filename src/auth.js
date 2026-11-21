@@ -2,6 +2,7 @@
 const crypto = require('node:crypto');
 const { all, get, run, kvGet, kvSet } = require('./db');
 const { AppError } = require('./services');
+const { SCOPES, PROFILES } = require('./integration-access');
 
 // Session secret: from env, or generated once and stored in the database.
 let SECRET = null;
@@ -107,7 +108,7 @@ function saveUser({ name, email, password, role, active, commission_rate }, id =
     if (sets.length) run(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`, ...vals, id);
     return publicUser(get('SELECT * FROM users WHERE id = ?', id));
   }
-  if (!name || !email || !password) throw new AppError('Ingresa name, email y password');
+  if (!name || !email || !password) throw new AppError('Ingresa el nombre, el correo y la contraseña');
   role = role || 'tech';
   if (password.length < 8) throw new AppError('La contraseña debe tener al menos 8 caracteres');
   if (get('SELECT 1 FROM users WHERE lower(email) = lower(?)', email)) throw new AppError('Ese correo ya está en uso');
@@ -116,19 +117,34 @@ function saveUser({ name, email, password, role, active, commission_rate }, id =
 }
 
 // API keys: shown once, stored only as a hash. Used by the REST API and the MCP server.
-function createApiKey(name) {
+function createApiKey(name, profile = 'read', scopes) {
+  if (scopes !== undefined) {
+    if (!Array.isArray(scopes) || !scopes.length || scopes.some((scope) => !SCOPES.includes(scope))) {
+      throw new AppError('Selecciona permisos válidos para la llave');
+    }
+    profile = 'custom';
+    scopes = [...new Set(scopes)];
+  } else {
+    if (!['read', 'operate'].includes(profile)) throw new AppError('Selecciona un tipo de llave válido');
+    scopes = PROFILES[profile];
+  }
+  name = String(name || 'Integración').trim().slice(0, 100);
   const key = 'orp_' + crypto.randomBytes(24).toString('base64url');
-  run('INSERT INTO api_keys (name, prefix, key_hash) VALUES (?,?,?)', name || 'API key', key.slice(0, 7), sha(key));
-  return { key, name };
+  run('INSERT INTO api_keys (name, prefix, key_hash, profile, scopes) VALUES (?,?,?,?,?)', name, key.slice(0, 7), sha(key), profile, JSON.stringify(scopes));
+  return { key, name, profile, scopes };
 }
-function listApiKeys() { return all('SELECT id, name, prefix, created_at, last_used_at FROM api_keys ORDER BY id DESC'); }
+const keyScopes = (k) => k.scopes ? JSON.parse(k.scopes) : PROFILES.legacy;
+function listApiKeys() {
+  return all('SELECT id, name, prefix, created_at, last_used_at, profile, scopes FROM api_keys ORDER BY id DESC')
+    .map((k) => ({ ...k, scopes: keyScopes(k) }));
+}
 function deleteApiKey(id) { run('DELETE FROM api_keys WHERE id = ?', id); return { ok: true }; }
-function checkApiKey(key) {
+function checkApiKey(key, { legacyPath = false } = {}) {
   if (!key || !key.startsWith('orp_')) return null;
   const k = get('SELECT * FROM api_keys WHERE key_hash = ?', sha(key));
-  if (!k) return null;
+  if (!k || (legacyPath && k.profile !== 'legacy')) return null;
   run('UPDATE api_keys SET last_used_at = CURRENT_TIMESTAMP WHERE id = ?', k.id);
-  return { id: null, name: `API: ${k.name}`, role: 'manager', api_key_id: k.id };
+  return { id: null, name: `API: ${k.name}`, role: 'manager', api_key_id: k.id, scopes: keyScopes(k) };
 }
 
 module.exports = { makeSession, readSession, endSessions, login, needsSetup, listUsers, saveUser, createApiKey, listApiKeys, deleteApiKey, checkApiKey, ROLES };

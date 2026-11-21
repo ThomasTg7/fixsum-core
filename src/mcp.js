@@ -1,5 +1,5 @@
 // MCP server: lets Claude, ChatGPT and other AI assistants work with the shop's data.
-// Endpoint: POST /mcp   (Authorization: Bearer orp_...)   or   /mcp/<api-key>  for clients that only take a URL.
+// Endpoint: POST /mcp with Authorization: Bearer orp_...
 // Uses web-standard Request/Response, so it runs unchanged on Node.js and Cloudflare Workers.
 const { McpServer } = require('@modelcontextprotocol/sdk/server/mcp.js');
 const { WebStandardStreamableHTTPServerTransport } = require('@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js');
@@ -8,18 +8,30 @@ const { z } = require('zod');
 const S = require('./services');
 const A = require('./auth');
 const F = require('./finance');
+const { allowed, bearerOf } = require('./integration-access');
+const { recordTypes, toolOutputs } = require('./mcp-output');
 const pkg = require('../package.json');
 
 const READ = { readOnlyHint: true, openWorldHint: false };
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
+const toolAreas = {
+  find_customers: 'customers', get_customer: 'customers', create_customer: 'customers',
+  list_tickets: 'tickets', get_ticket: 'tickets', create_ticket: 'tickets', record_deposit: 'tickets',
+  log_repair_time: 'tickets', update_ticket_status: 'tickets', add_ticket_note: 'tickets', add_part_to_ticket: 'tickets',
+  quote_repair: 'prices', search_inventory: 'inventory', adjust_stock: 'inventory', parts_reorder_list: 'inventory',
+  create_purchase_order: 'purchases', create_invoice: 'sales', get_invoice: 'sales', record_payment: 'sales',
+  list_appointments: 'appointments', book_appointment: 'appointments', shop_report: 'reports',
+  tax_summary: 'finance', shop_info: 'shop',
+};
+const canSearch = (actor, area) => allowed(actor, area + ':read');
 
 function buildServer(actor) {
   const settings = S.getSettings();
   const server = new McpServer(
-    { name: 'openrepairpos', version: pkg.version },
+    { name: 'fixsum', version: pkg.version },
     {
       instructions:
-        `Estás conectado a OpenRepairPOS, el sistema de servicio técnico de «${settings.store_name}». ` +
+        `Estás conectado a Fixsum, el sistema de servicio técnico de «${settings.store_name}». ` +
         `Estados de las órdenes de trabajo: ${settings.ticket_statuses.join(', ')}. ` +
         `Moneda: ${settings.currency}${settings.currency === 'CLP' ? ' en pesos enteros' : ''}. Los precios de venta incluyen IVA (${settings.tax_rate}%). ` +
         'Busca al cliente por teléfono o nombre antes de crear un registro. Solo el personal ve las notas internas. El cliente ve las notas de diagnóstico en la página de seguimiento. ' +
@@ -29,18 +41,22 @@ function buildServer(actor) {
       jsonSchemaValidator: new CfWorkerJsonSchemaValidator(),
     },
   );
-  // Device passcodes never leave the shop: they are stripped from everything sent to an AI assistant.
-  const noSecrets = (k, v) => (k === 'passcode' ? undefined : v);
-  const scrub = (data) => (data === undefined ? data : JSON.parse(JSON.stringify(data, noSecrets)));
-  const ok = (raw) => { const data = scrub(raw); return { content: [{ type: 'text', text: JSON.stringify(data, null, 2) }], structuredContent: Array.isArray(data) ? { results: data } : data }; };
-  const tool = (name, title, description, shape, annotations, fn) =>
+  const tool = (name, title, description, shape, annotations, fn) => {
+    const area = toolAreas[name];
+    const permitted = area ? allowed(actor, area + (annotations.readOnlyHint ? ':read' : ':write'))
+      : Object.values(recordTypes).some(({ area }) => canSearch(actor, area));
+    if (!permitted) return;
     server.registerTool(name, { title, description, inputSchema: shape, annotations }, async (args) => {
-      try { return ok(await fn(args || {})); } catch (e) {
+      try {
+        const data = toolOutputs[name](await fn(args || {}));
+        return { content: [{ type: 'text', text: JSON.stringify(data, null, 2) }], structuredContent: Array.isArray(data) ? { results: data } : data };
+      } catch (e) {
         const f = S.friendlyError(e);
         if (!f) console.error('MCP tool error', name, e);
         return { isError: true, content: [{ type: 'text', text: f ? f.message : 'Ocurrió un error. Revisa los datos y vuelve a intentar.' }] };
       }
     });
+  };
 
   // ---- ChatGPT-compatible search/fetch pair
   tool('search', 'Buscar registros del taller', 'Busca órdenes de trabajo, clientes e inventario. Devuelve identificadores que puedes consultar con fetch.',
@@ -48,25 +64,34 @@ function buildServer(actor) {
       const s = S.getSettings();
       const base = s.public_url ? s.public_url.replace(/\/$/, '') : '';
       return [
-        ...S.listTickets({ q: query, limit: 10 }).map((t) => ({ id: `ticket:${t.id}`, title: `${t.number} – ${t.customer_name} – ${t.brand} ${t.model} (${t.status})`, url: `${base}/#/tickets/${t.id}` })),
-        ...S.searchCustomers({ q: query, limit: 10 }).map((c) => ({ id: `customer:${c.id}`, title: `${c.first_name} ${c.last_name} ${c.phone}`, url: `${base}/#/customers/${c.id}` })),
-        ...S.searchItems({ q: query, limit: 10 }).map((i) => ({ id: `item:${i.id}`, title: `${i.name} (${i.sku}) – stock ${i.stock}`, url: `${base}/#/inventory/${i.id}` })),
+        ...(canSearch(actor, 'tickets') ? S.listTickets({ q: query, limit: 10 }).map((t) => ({ id: `ticket:${t.id}`, title: `${t.number} - ${t.brand} ${t.model} (${t.status})`, url: `${base}/#/tickets/${t.id}` })) : []),
+        ...(canSearch(actor, 'customers') ? S.searchCustomers({ q: query, limit: 10 }).map((c) => ({ id: `customer:${c.id}`, title: recordTypes.customer.title(c), url: `${base}/#/customers/${c.id}` })) : []),
+        ...(canSearch(actor, 'inventory') ? S.searchItems({ q: query, limit: 10 }).map((i) => ({ id: `item:${i.id}`, title: `${i.name} (${i.sku}) - stock ${i.stock}`, url: `${base}/#/inventory/${i.id}` })) : []),
       ];
     });
-  tool('fetch', 'Consultar un registro', 'Consulta el registro completo a partir del identificador que devuelve search (ticket:ID, customer:ID, item:ID, invoice:ID).',
+  tool('fetch', 'Consultar un registro', 'Consulta los datos necesarios de un registro por identificador (ticket:ID, customer:ID, item:ID, invoice:ID).',
     { id: z.string() }, READ, ({ id }) => {
-      const [type, num] = id.split(':');
+      const match = /^(ticket|customer|item|invoice):([1-9]\d*)$/.exec(id);
+      if (!match) throw new S.AppError('Identificador desconocido');
+      const [, type, num] = match;
+      const { area, pick, title } = recordTypes[type];
+      if (!canSearch(actor, area)) throw new S.AppError('La llave no tiene permiso para consultar este registro', 403);
       const fn = { ticket: S.getTicket, customer: S.getCustomer, item: S.getItem, invoice: S.getInvoice }[type];
-      if (!fn) throw new S.AppError('Tipo de identificador desconocido');
-      const data = fn(Number(num));
-      return { id, title: data.number || data.name || `${data.first_name} ${data.last_name}`, text: JSON.stringify(data, noSecrets), metadata: { type } };
+      const data = type === 'customer' ? customerForApi(Number(num)) : fn(Number(num));
+      return { id, title: title(data), text: JSON.stringify(pick(data)), metadata: { type } };
     });
 
   // ---- customers
+  function customerForApi(id) {
+    const customer = S.getCustomer(id);
+    if (!canSearch(actor, 'tickets')) delete customer.tickets;
+    if (!canSearch(actor, 'sales')) delete customer.invoices;
+    return customer;
+  }
   tool('find_customers', 'Buscar clientes', 'Busca clientes por nombre, teléfono, correo, empresa o RUT.',
     { query: z.string().default('') }, READ, ({ query }) => S.searchCustomers({ q: query, limit: 25 }));
   tool('get_customer', 'Consultar cliente', 'Muestra la ficha del cliente con sus órdenes de trabajo y ventas.',
-    { customer_id: z.number().int() }, READ, ({ customer_id }) => S.getCustomer(customer_id));
+    { customer_id: z.number().int() }, READ, ({ customer_id }) => customerForApi(customer_id));
   tool('create_customer', 'Crear cliente', 'Agrega un cliente.',
     { first_name: z.string(), last_name: z.string().optional(), phone: z.string().optional(), email: z.string().optional(),
       company: z.string().optional(), address: z.string().optional(), rut: z.string().optional(), giro: z.string().optional(), notes: z.string().optional() },
@@ -76,7 +101,7 @@ function buildServer(actor) {
   tool('list_tickets', 'Listar órdenes de trabajo', 'Lista las órdenes de trabajo. Puedes filtrar por texto, estado o solo abiertas.',
     { query: z.string().default(''), status: z.string().default(''), open_only: z.boolean().default(true), limit: z.number().int().max(200).default(50) },
     READ, ({ query, status, open_only, limit }) => S.listTickets({ q: query, status, open: open_only, limit }));
-  tool('get_ticket', 'Consultar orden de trabajo', `Muestra el equipo, el estado, las notas, los repuestos y la mano de obra de una OT. Acepta el identificador o el número de OT, como ${settings.ticket_prefix}1001.`,
+  tool('get_ticket', 'Consultar orden de trabajo', `Muestra el equipo, el estado, el diagnóstico, los repuestos y la mano de obra de una OT. Acepta el identificador o el número de OT, como ${settings.ticket_prefix}1001.`,
     { ticket: z.union([z.number(), z.string()]) }, READ, ({ ticket }) => S.getTicket(ticket));
   tool('create_ticket', 'Crear orden de trabajo', 'Recepciona un equipo para reparación. Usa customer_id o envía new_customer para crear el cliente.',
     {
@@ -105,7 +130,7 @@ function buildServer(actor) {
     WRITE, (a) => S.addTicketItem(a, actor));
 
   // ---- quotes & inventory
-  tool('quote_repair', 'Cotizar una reparación', 'Consulta la lista de precios por equipo y reparación. Por ejemplo, equipo "iPhone 13" y reparación "pantalla".',
+  tool('quote_repair', 'Cotizar una reparación', 'Consulta la lista de precios y sus variantes por equipo y reparación. Por ejemplo, equipo "iPhone 13" y reparación "pantalla OLED".',
     { device: z.string(), repair: z.string().default('') }, READ, (a) => S.quoteRepair(a));
   tool('search_inventory', 'Buscar en el inventario', 'Busca repuestos, productos y servicios por nombre, SKU o código de barras. Muestra el stock disponible.',
     { query: z.string().default(''), low_stock_only: z.boolean().default(false) }, READ,
@@ -162,15 +187,18 @@ async function handleMcp(request, path) {
   // Always consume the body before answering early (Cloudflare requires it).
   const drain = () => request.arrayBuffer().catch(() => {});
   if (request.method !== 'POST') { await drain(); return rpcError(405, -32000, 'Usa POST'); }
-  const key = path.split('/')[2] || (request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
-  const actor = A.checkApiKey(decodeURIComponent(key));
-  if (!actor) { await drain(); return rpcError(401, -32001, 'Falta una llave de API válida. Créala en OpenRepairPOS → Configuración → IA y API.'); }
+  const legacyPath = path !== '/mcp';
+  const deadline = Date.parse(process.env.MCP_LEGACY_URL_UNTIL || '');
+  const legacyKey = legacyPath && deadline > Date.now() && /^\/mcp\/(orp_[\w-]+)$/.exec(path)?.[1];
+  const actor = A.checkApiKey(legacyPath ? legacyKey : bearerOf(request), { legacyPath });
+  if (!actor) { await drain(); return rpcError(401, -32001, 'Falta una llave de API válida. Créala en Fixsum → Configuración → IA y API.'); }
   try {
     // Stateless: a fresh server + transport per request, so it scales and survives restarts.
     const server = buildServer(actor);
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     await server.connect(transport);
     const res = await transport.handleRequest(request);
+    if (legacyPath) res.headers.set('Sunset', new Date(deadline).toUTCString());
     return res;
   } catch (e) {
     console.error('MCP error', e);

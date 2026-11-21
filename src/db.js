@@ -182,6 +182,104 @@ const MIGRATIONS = [
     created_at TEXT DEFAULT CURRENT_TIMESTAMP);
   CREATE INDEX idx_payroll_period ON payroll(period);
   `,
+  `
+  CREATE TABLE ticket_choices (
+    kind TEXT NOT NULL, brand TEXT NOT NULL DEFAULT '' COLLATE NOCASE, name TEXT NOT NULL COLLATE NOCASE,
+    PRIMARY KEY (kind, brand, name));
+  ALTER TABLE expenses ADD COLUMN inventory_item_id INTEGER REFERENCES items(id);
+  ALTER TABLE expenses ADD COLUMN inventory_qty REAL;
+  ALTER TABLE items ADD COLUMN non_deductible_cost REAL NOT NULL DEFAULT 0;
+  ALTER TABLE ticket_items ADD COLUMN non_deductible_cost REAL NOT NULL DEFAULT 0;
+  ALTER TABLE invoice_lines ADD COLUMN non_deductible_cost REAL NOT NULL DEFAULT 0;
+  CREATE INDEX idx_expenses_inventory_item ON expenses(inventory_item_id, date);
+  `,
+  `
+  ALTER TABLE price_list ADD COLUMN variant TEXT NOT NULL DEFAULT '';
+  ALTER TABLE price_list ADD COLUMN device_type TEXT NOT NULL DEFAULT '';
+  ALTER TABLE price_list ADD COLUMN published INTEGER NOT NULL DEFAULT 0 CHECK (published IN (0, 1));
+  CREATE UNIQUE INDEX idx_price_list_variant ON price_list (
+    brand COLLATE NOCASE, model COLLATE NOCASE, repair COLLATE NOCASE, variant COLLATE NOCASE
+  ) WHERE variant <> '';
+  CREATE INDEX idx_price_list_public ON price_list (brand, model, repair, price)
+    WHERE published = 1 AND device_type = 'Phone';
+  `,
+  `
+  ALTER TABLE api_keys ADD COLUMN profile TEXT NOT NULL DEFAULT 'legacy';
+  ALTER TABLE api_keys ADD COLUMN scopes TEXT;
+  CREATE TABLE ticket_passcodes (
+    ticket_id INTEGER PRIMARY KEY REFERENCES tickets(id) ON DELETE CASCADE,
+    key_id TEXT NOT NULL, iv TEXT NOT NULL, ciphertext TEXT NOT NULL, tag TEXT NOT NULL
+  );
+  CREATE TABLE ticket_passcode_access (
+    id INTEGER PRIMARY KEY, ticket_id INTEGER NOT NULL REFERENCES tickets(id),
+    user_id INTEGER NOT NULL REFERENCES users(id), created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  );
+  `,
+  `
+  ALTER TABLE tickets ADD COLUMN tracking_expires_at TEXT;
+  ALTER TABLE tickets ADD COLUMN tracking_revoked_at TEXT;
+  UPDATE tickets SET tracking_expires_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+90 days');
+  CREATE TABLE ticket_acceptances (
+    id INTEGER PRIMARY KEY, ticket_id INTEGER NOT NULL REFERENCES tickets(id),
+    user_id INTEGER NOT NULL REFERENCES users(id), terms TEXT NOT NULL,
+    signature TEXT NOT NULL, accepted_at TEXT NOT NULL
+  );
+  CREATE INDEX idx_ticket_acceptances ON ticket_acceptances(ticket_id, id DESC);
+  CREATE TABLE privacy_requests (
+    id INTEGER PRIMARY KEY, customer_id INTEGER NOT NULL REFERENCES customers(id),
+    kind TEXT NOT NULL, received_on TEXT NOT NULL, due_on TEXT NOT NULL,
+    acknowledged_on TEXT, verified_on TEXT, extended_on TEXT,
+    resolved_on TEXT, resolution TEXT, delivery TEXT, retention_reason TEXT,
+    review_on TEXT, anonymized_at TEXT, created_by INTEGER NOT NULL REFERENCES users(id)
+  );
+  `,
+  `
+  CREATE TABLE fiscal_parameters (
+    period TEXT PRIMARY KEY, payload TEXT NOT NULL, source TEXT NOT NULL,
+    user_id INTEGER NOT NULL REFERENCES users(id), updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+  ALTER TABLE honorarios ADD COLUMN retention_mode TEXT NOT NULL DEFAULT 'receptor';
+  ALTER TABLE honorarios ADD COLUMN retention_reason TEXT NOT NULL DEFAULT '';
+  ALTER TABLE honorarios ADD COLUMN provider_ppm REAL NOT NULL DEFAULT 0;
+  `,
+  `
+  ALTER TABLE invoices ADD COLUMN voided_at TEXT;
+  ALTER TABLE ticket_deposits ADD COLUMN refunded_at TEXT;
+  CREATE TABLE fiscal_movements (
+    id INTEGER PRIMARY KEY, kind TEXT NOT NULL, date TEXT NOT NULL, amount INTEGER NOT NULL,
+    invoice_id INTEGER REFERENCES invoices(id), expense_id INTEGER REFERENCES expenses(id),
+    reference TEXT NOT NULL, user_id INTEGER NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(kind, reference)
+  );
+  CREATE INDEX idx_fiscal_movements_date ON fiscal_movements(date, kind);
+  CREATE TABLE fiscal_documents (
+    id INTEGER PRIMARY KEY, direction TEXT NOT NULL, type TEXT NOT NULL, issuer_rut TEXT NOT NULL,
+    folio TEXT NOT NULL, date TEXT NOT NULL, iva INTEGER NOT NULL, reference_id INTEGER REFERENCES fiscal_documents(id),
+    invoice_id INTEGER REFERENCES invoices(id), expense_id INTEGER REFERENCES expenses(id),
+    reconciled INTEGER NOT NULL, user_id INTEGER NOT NULL REFERENCES users(id), UNIQUE(issuer_rut, type, folio)
+  );
+  CREATE INDEX idx_fiscal_documents_date ON fiscal_documents(date);
+  `,
+  `
+  CREATE TABLE notification_outbox (
+    id TEXT PRIMARY KEY, ticket_id INTEGER REFERENCES tickets(id), channel TEXT NOT NULL, event TEXT NOT NULL,
+    payload TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0,
+    retry_at INTEGER NOT NULL DEFAULT 0, error TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE INDEX idx_notification_due ON notification_outbox(state,retry_at);
+  `,
+  `
+  ALTER TABLE fiscal_movements ADD COLUMN tax_period TEXT;
+  ALTER TABLE fiscal_movements ADD COLUMN evidence TEXT NOT NULL DEFAULT '';
+  CREATE TABLE fiscal_closings (
+    id INTEGER PRIMARY KEY, period TEXT NOT NULL, summary TEXT NOT NULL, source TEXT NOT NULL,
+    user_id INTEGER NOT NULL REFERENCES users(id), closed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE INDEX idx_fiscal_closings_period ON fiscal_closings(period,id DESC);
+  `,
+  `
+  ALTER TABLE payments ADD COLUMN allocation_released_at TEXT;
+  `,
 ];
 
 function migrate() {

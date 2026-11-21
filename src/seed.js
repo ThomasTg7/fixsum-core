@@ -37,6 +37,8 @@ function seedFinance(admin, supply) {
         date: date(5), provider_name: 'Prestador de Ejemplo', description: 'Apoyo técnico externo', gross: fees,
       }, admin);
       F.savePayroll({ period: month, employee_name: 'Trabajadora de Ejemplo', mode: 'simple', employer_cost: 1500000, impuesto_unico: 8500 }, admin);
+      const fiscal = require('./fiscal-parameters');
+      if (!fiscal.read(month)) fiscal.save(month, { source: 'Datos ficticios de demostración', uf_value: 40000, tope_imponible_uf: 90, tope_cesantia_uf: 135.2, sis: 1.62 }, admin);
       F.savePayroll({
         period: month, employee_name: 'Trabajador de Ejemplo', mode: 'avanzado', contract_type: 'indefinido',
         gross_salary: 990000, non_taxable: 45000,
@@ -60,12 +62,15 @@ function seedDemo(admin, tech = null) {
     S.saveItem({ name, category, kind, cost, price, stock, min_stock }, null, admin));
 
   [
-    ['Apple', 'iPhone 13', 'Cambio de pantalla', 119990, items[0].id],
-    ['Apple', 'iPhone 13', 'Cambio de batería', 59990, items[1].id],
-    ['Apple', 'iPhone 14 Pro', 'Cambio de pantalla', 229990, items[2].id],
-    ['Apple', 'iPhone 12', 'Puerto de carga', 49990, items[4].id],
-    ['Samsung', 'Galaxy S23', 'Cambio de pantalla', 189990, items[3].id],
-  ].forEach(([brand, model, repair, price, item_id]) => S.savePrice({ brand, model, repair, price, item_id, minutes: 60, warranty_days: 90 }));
+    ['Apple', 'iPhone 13', 'Cambio de pantalla', 'OLED alternativo', 119990, items[0].id],
+    ['Apple', 'iPhone 13', 'Cambio de batería', 'Alternativa compatible', 59990, items[1].id],
+    ['Apple', 'iPhone 14 Pro', 'Cambio de pantalla', 'OLED alternativo', 229990, items[2].id],
+    ['Apple', 'iPhone 12', 'Puerto de carga', 'Alternativa compatible', 49990, items[4].id],
+    ['Samsung', 'Galaxy S23', 'Cambio de pantalla', 'OLED alternativo', 189990, items[3].id],
+  ].forEach(([brand, model, repair, variant, price, item_id]) => S.savePrice({
+    brand, model, repair, variant, price, item_id, minutes: 60, warranty_days: 90, device_type: 'Phone', published: true,
+  }));
+  S.importPhonePrices({ published: true });
 
   const c1 = S.saveCustomer({ first_name: 'María', last_name: 'López', phone: '+56 9 5550 0142', email: 'maria@example.com' });
   const c2 = S.saveCustomer({ first_name: 'Javier', last_name: 'Soto', phone: '+56 9 5550 0199' });

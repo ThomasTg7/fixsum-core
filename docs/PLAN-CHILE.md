@@ -753,7 +753,7 @@ Verificación del 2026-11-18. Pasaron 27 pruebas en Node y 27 contra Wrangler lo
   }
   ```
 
-  En la URL de Wrangler, consulta `/api/status` antes de usar el asistente. En una instalación nueva, `setup_required` y `setup_code_required` deben ser `true`.
+  En la URL de Wrangler, consulta `/api/status` antes de usar el asistente. En una instalación nueva con el código listo, `setup_required`, `setup_code_required` y `setup_ready` deben ser `true`.
 
 - [ ] **Paso 4:** abre la URL del Worker, crea la cuenta de administrador con el código y completa **Configuración → Taller** (razón social, RUT y giro) y **Configuración → Tributario**. Si quieres desplegar automáticamente los cambios futuros, conecta el Worker al repositorio propio en **Workers & Pages → tu Worker → Settings → Builds** y elige `chile` como rama de producción. [Integración con GitHub](https://developers.cloudflare.com/workers/ci-cd/builds/git-integration/github-integration/)
 

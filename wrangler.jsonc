@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "openrepairpos",
+  "name": "fixsum",
   "main": "src/worker.mjs",
   "compatibility_date": "2026-10-01",
   "compatibility_flags": ["nodejs_compat"],
@@ -10,7 +10,7 @@
     "directory": "./public",
     "binding": "ASSETS",
     "html_handling": "none",
-    "run_worker_first": ["/api/*", "/mcp", "/mcp/*", "/track/*", "/health"]
+    "run_worker_first": ["/api/*", "/mcp", "/mcp/*", "/track/*", "/cotizar", "/cotizar/", "/privacidad", "/health"]
   },
 
   // The shop's database: a Durable Object with built-in SQLite (free plan friendly, nothing to provision).
@@ -24,8 +24,9 @@
     "PASSWORD_ITERATIONS": "100000"
   },
 
-  // Optional notifications — add as secrets in the Cloudflare dashboard (Workers → openrepairpos → Settings → Variables):
-  //   SETUP_CODE, RESEND_API_KEY, EMAIL_FROM, TWILIO_SID, TWILIO_TOKEN, TWILIO_FROM, NOTIFY_WEBHOOK_URL, WEBHOOK_SECRET
+  // Set SETUP_CODE as a Worker secret before starting setup. Optional: DEVICE_PASSCODE_KEYS.
+  // Notification secrets: RESEND_API_KEY, EMAIL_FROM, TWILIO_SID, TWILIO_TOKEN, TWILIO_FROM,
+  // NOTIFY_WEBHOOK_URL, WEBHOOK_SECRET.
 
-  "observability": { "enabled": true }
+  "observability": { "enabled": false }
 }

@@ -2,8 +2,8 @@
 // Creates admin login  admin@example.com / changeme123  — for local testing only.
 const path = require('node:path');
 const { setDriver, migrate, get } = require('../src/db');
-const { nodeDriver } = require('../src/drivers/node');
-setDriver(nodeDriver(process.env.DB_FILE || path.join(process.env.DATA_DIR || path.join(__dirname, '..', 'data'), 'openrepairpos.db')));
+const { nodeDriver, shopDatabaseFile } = require('../src/drivers/node');
+setDriver(nodeDriver(shopDatabaseFile(process.env.DATA_DIR || path.join(__dirname, '..', 'data'))));
 migrate();
 const S = require('../src/services');
 const A = require('../src/auth');

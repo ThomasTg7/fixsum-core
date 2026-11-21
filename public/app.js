@@ -1,4 +1,4 @@
-/* OpenRepairPOS web app — plain JavaScript, no build step. Edit and reload. */
+/* Fixsum web app — plain JavaScript, no build step. Edit and reload. */
 'use strict';
 
 // ------------------------------------------------------------------ helpers
@@ -7,10 +7,40 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 let S = {}; // settings
 let ME = null;
+const isDemoWorkshop = location.pathname === '/taller';
 const clp = new Intl.NumberFormat('es-CL', {
   style: 'currency', currency: 'CLP', useGrouping: 'always', minimumFractionDigits: 0, maximumFractionDigits: 0,
 });
 const money = (n) => clp.format(Number(n) || 0);
+const pesoFormat = new Intl.NumberFormat('es-CL', { useGrouping: 'always', maximumFractionDigits: 0 });
+const PESO_FIELDS = new Set(['estimate', 'deposit', 'cost', 'price', 'net', 'iva', 'total', 'gross', 'amount', 'unit_price', 'unit_cost',
+  'received', 'discount', 'employer_cost', 'gross_salary', 'non_taxable', 'impuesto_unico', 'iva_remanente_inicial', 'diagnostic_fee', 'uf_value']);
+function pesoValue(value) {
+  const plain = String(value).replace(/[.$\s]/g, '').replace('−', '-');
+  return /^-?\d+$/.test(plain) && Number.isSafeInteger(Number(plain)) ? Number(plain) : null;
+}
+const numberValue = (input) => input.hasAttribute('data-clp') ? pesoValue(input.value) : input.value === '' ? null : Number(input.value);
+function formatPesoInput(input) {
+  const value = pesoValue(input.value);
+  const { min, max } = input.dataset;
+  const error = input.value && value === null ? 'Ingresa un monto en pesos enteros.'
+    : value !== null && min !== undefined && value < Number(min) ? `El mínimo es ${money(min)}.`
+    : value !== null && max !== undefined && value > Number(max) ? `El máximo es ${money(max)}.` : '';
+  input.setCustomValidity(error);
+  if (value === null || (value === 0 && input.value.startsWith('-'))) return;
+  const after = input.value.slice(input.selectionEnd).replace(/\D/g, '').length;
+  const display = pesoFormat.format(value);
+  if (input.value === display) return;
+  input.value = display;
+  let caret = display.length;
+  for (let remaining = after; caret > 0 && remaining > 0;) if (/\d/.test(display[--caret])) remaining--;
+  input.setSelectionRange(caret, caret);
+}
+function setPeso(input, value) {
+  input.value = value == null ? '' : pesoFormat.format(value);
+  formatPesoInput(input);
+}
+document.addEventListener('input', (event) => { if (event.target.matches('input[data-clp]')) formatPesoInput(event.target); }, true);
 const ivaFromNet = (net) => Math.round(Math.round(Number(net) || 0) * (Number(S.tax_rate) || 0) / 100);
 const DOC_TYPES = { boleta: 'Boleta', factura: 'Factura' };
 const formatRut = (rut) => (rut || '').replace(/\B(?=(\d{3})+-)/g, '.');
@@ -35,7 +65,7 @@ const LABELS = {
   stockReason: {
     'Opening stock': 'Stock inicial', 'Stock count': 'Conteo de stock', Adjustment: 'Ajuste',
     'Used in repair': 'Usado en reparación', 'Removed from repair': 'Retirado de la reparación',
-    Sale: 'Venta', Void: 'Anulación de venta', 'PO received': 'Recepción de orden de compra',
+    Sale: 'Venta', Void: 'Anulación de venta', 'PO received': 'Recepción de orden de compra', 'Purchase received': 'Compra ingresada',
     Received: 'Recibido', Damaged: 'Dañado', 'Returned to supplier (RMA)': 'Devuelto al proveedor (RMA)', Lost: 'Perdido', Correction: 'Corrección',
   },
 };
@@ -44,7 +74,12 @@ const label = (group, value) => group && Object.hasOwn(LABELS[group], value) ? L
 async function api(method, url, body) {
   const r = await fetch('/api' + url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
   const data = await r.json().catch(() => ({}));
-  if (r.status === 401 && !url.startsWith('/login') && !url.startsWith('/setup')) { ME = null; boot(); throw new Error('Sesión cerrada'); }
+  if (r.status === 401 && !url.startsWith('/login') && !url.startsWith('/setup')) {
+    ME = null;
+    if (isDemoWorkshop) location.replace('/#taller-demo');
+    else boot();
+    throw new Error('Sesión cerrada');
+  }
   if (!r.ok) throw new Error(data.error || `Error en la solicitud (${r.status})`);
   return data;
 }
@@ -53,16 +88,88 @@ const POST = (u, b = {}) => api('POST', u, b);
 const PUT = (u, b = {}) => api('PUT', u, b);
 const DEL = (u) => api('DELETE', u);
 
-function toast(msg, err) {
-  const t = $('#toast');
-  t.textContent = msg; t.className = 'toast' + (err ? ' err' : ''); t.hidden = false;
-  clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), err ? 5000 : 2200);
+function noticeMarkup() {
+  return `<div class="notice" hidden>
+    <span class="notice-icon" aria-hidden="true"></span>
+    <p class="notice-text" aria-hidden="true"></p>
+    <button type="button" class="btn icon-btn notice-close" aria-label="Cerrar aviso">${icon('close')}</button>
+  </div><span class="sr-only" role="status"></span>`;
+}
+
+function toast(msg, err = false) {
+  const dialogFeedback = $$('.modal[open] .modal-feedback').at(-1);
+  const region = dialogFeedback || $('#toast');
+  const notice = $('.notice', region);
+  const status = $('[role="status"]', region);
+  const returnFocus = document.activeElement;
+  notice.dataset.tone = err ? 'error' : 'success';
+  $('.notice-icon', notice).innerHTML = icon(err ? 'alert' : 'check');
+  $('.notice-text', notice).textContent = msg;
+  notice.hidden = false;
+  status.textContent = err ? `Error. ${msg}` : msg;
+
+  const close = $('.notice-close', notice);
+  function dismiss() {
+    const restore = document.activeElement === close;
+    clearTimeout(notice.dismissTimer);
+    notice.onpointerleave = notice.onfocusout = null;
+    notice.hidden = true;
+    status.textContent = '';
+    if (restore && returnFocus?.isConnected && !notice.contains(returnFocus)) {
+      returnFocus.focus({ preventScroll: true });
+    }
+  }
+  const duration = err ? 7500 : 4500;
+  function scheduleDismiss() {
+    clearTimeout(notice.dismissTimer);
+    notice.dismissTimer = setTimeout(() => {
+      if (!notice.matches(':hover, :focus-within')) dismiss();
+    }, duration);
+  }
+  close.onclick = dismiss;
+  clearTimeout(notice.dismissTimer);
+  const automatic = !err || !dialogFeedback;
+  notice.onpointerleave = notice.onfocusout = automatic ? scheduleDismiss : null;
+  if (automatic) scheduleDismiss();
+}
+const ICONS = {
+  home: '<path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M9 21v-7h6v7"/>',
+  work: '<rect x="5" y="5" width="14" height="16" rx="2"/><path d="M9 5V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v1M9 11h6m-6 4h6"/>',
+  pos: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 10h18m-14 5h4"/>',
+  users: '<circle cx="9" cy="8" r="3"/><path d="M3 20v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2M16 5a3 3 0 0 1 0 6m2 3a4 4 0 0 1 3 4v2"/>',
+  more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18m-13 5h2m4 0h2"/>',
+  box: '<path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Zm0 9 8-4.5M12 12 4 7.5M12 12v9m4-15.75-8 4.5"/>',
+  tag: '<path d="M3 5v6l9 9 8-8-9-9H5a2 2 0 0 0-2 2Z"/><circle cx="7.5" cy="7.5" r=".8"/>',
+  cart: '<path d="M3 4h2l2.2 10h11.6L21 7H6"/><circle cx="9" cy="19" r="1.3"/><circle cx="17" cy="19" r="1.3"/>',
+  receipt: '<path d="M5 3h14v18l-3-2-4 2-4-2-3 2V3Zm4 5h6m-6 5h6"/>',
+  chart: '<path d="M4 4v16h16M8 15v-3m5 3V9m5 6V6"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1m-8.6 8.6-2.1 2.1"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  check: '<path d="m5 12 4 4L19 6"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  search: '<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/>',
+  alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5M12 16.5h.01"/>',
+  right: '<path d="m10 6 6 6-6 6"/>',
+  back: '<path d="m14 6-6 6 6 6"/>',
+  close: '<path d="m6 6 12 12M18 6 6 18"/>',
+  logout: '<path d="M11 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5m5-12 4 4-4 4m4-4H9"/>',
+};
+const icon = (name) => `<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`;
+
+const skeletonRows = (count = 3) => Array.from({ length: count }, () => '<div class="skeleton-row"><i></i><span><i></i><i></i></span><i></i></div>').join('');
+function loadingView(path) {
+  const dashboard = path === '/';
+  return `<div role="status" class="sr-only">Cargando página…</div><div class="loading-view" aria-hidden="true">
+    <div class="skeleton-title"><i></i><i></i></div>
+    ${dashboard ? `<div class="dashboard-stats">${'<div class="card skeleton-stat"><i></i><i></i><i></i></div>'.repeat(4)}</div>` : ''}
+    <div class="card">${skeletonRows(4)}</div></div>`;
 }
 function form(el) {
   const o = {};
   for (const i of $$('[name]', el)) {
     if (i.type === 'checkbox') o[i.name] = i.checked;
-    else if (i.type === 'number') o[i.name] = i.value === '' ? null : Number(i.value);
+    else if (i.type === 'number' || i.hasAttribute('data-clp')) o[i.name] = numberValue(i);
     else o[i.name] = i.value;
   }
   return o;
@@ -70,31 +177,67 @@ function form(el) {
 // Run an async action from a button/form with error toast.
 const act = (fn) => async (e) => {
   e?.preventDefault?.();
-  const b = e?.submitter || (e?.currentTarget?.tagName === 'BUTTON' ? e.currentTarget : null);
-  if (b) b.disabled = true;
-  try { await fn(e); } catch (err) { if (err.message !== 'Sesión cerrada') toast(err.message, true); } finally { if (b) b.disabled = false; }
+  const target = e?.currentTarget;
+  const b = e?.submitter || (target?.tagName === 'BUTTON' || target?.tagName === 'SELECT' || target?.tagName === 'INPUT' ? target : null);
+  if (b?.disabled) return;
+  if (b) { b.disabled = true; b.setAttribute('aria-busy', 'true'); }
+  try { await fn(e); } catch (err) { if (err.message !== 'Sesión cerrada') toast(err.message, true); } finally {
+    if (b) { b.disabled = false; b.removeAttribute('aria-busy'); }
+  }
 };
-function modal(html, { wide } = {}) {
-  const m = $('#modal');
-  m.innerHTML = `<div class="card ${wide ? 'wide' : ''}">${html}</div>`;
-  m.hidden = false;
-  m.onclick = (e) => { if (e.target === m) closeModal(); };
+function modal(html, { wide, nested = false } = {}) {
+  const m = nested ? document.createElement('dialog') : $('#modal');
+  if (nested) { m.className = 'modal'; m.dataset.nested = ''; document.body.append(m); }
+  m.innerHTML = `<div class="card ${wide ? 'wide' : ''}"><button type="button" class="btn icon-btn modal-close" data-action="close-modal" aria-label="Cerrar">${icon('close')}</button>${html}<div class="modal-feedback">${noticeMarkup()}</div></div>`;
+  const heading = $('h2', m);
+  if (heading) { heading.id = nested ? 'nested-modal-title' : 'modal-title'; m.setAttribute('aria-labelledby', heading.id); }
+  else m.removeAttribute('aria-labelledby');
+  if (!m.open) m.showModal();
+  m.dataset.dirty = '';
+  m.dataset.route = location.hash;
+  m.oninput = () => { m.dataset.dirty = '1'; };
+  m.onchange = m.oninput;
+  m.onclick = (e) => { if (e.target === m) dismissModal(m); };
+  m.oncancel = (e) => { e.preventDefault(); dismissModal(m); };
   $('[autofocus]', m)?.focus();
   return m.firstElementChild;
 }
-const closeModal = () => { $('#modal').hidden = true; $('#modal').innerHTML = ''; };
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
+function dismissModal(m = $('#modal')) {
+  if (m.dataset.dirty && !confirm('¿Cerrar y descartar los cambios sin guardar?')) return;
+  closeModal(m);
+}
+function closeModal(m = $('#modal')) {
+  if (m.id === 'modal') $$('.modal[data-nested]').reverse().forEach((dialog) => closeModal(dialog));
+  if (m.open) m.close();
+  if (m.hasAttribute('data-nested')) m.remove();
+  else m.replaceChildren();
+}
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#side.open')) showMenu(false, true); });
 document.addEventListener('click', (e) => {
   const a = e.target.closest('[data-action]');
   if (!a) return;
-  if (a.dataset.action === 'close-modal') closeModal();
-  if (a.dataset.action === 'menu') $('#side')?.classList.toggle('open');
+  if (a.dataset.action === 'close-modal') dismissModal(a.closest('dialog') || undefined);
+  if (a.dataset.action === 'menu') showMenu(a.getAttribute('aria-expanded') !== 'true', true);
+  if (a.dataset.action === 'close-menu') showMenu(false, true);
+  if (a.dataset.action === 'retry-page') route();
+  if (a.dataset.action === 'retry-boot') boot();
+  if (a.dataset.action === 'clock') toggleClock(e);
 });
-const field = (label, input) => `<div class="field"><label>${esc(label)}</label>${input}</div>`;
-const inp = (name, value = '', attrs = '') => `<input name="${name}" value="${esc(value)}" ${attrs}>`;
+window.addEventListener('beforeunload', (e) => {
+  if (!$('dialog[open][data-dirty="1"], #tf[data-dirty="1"]')) return;
+  e.preventDefault();
+  e.returnValue = '';
+});
+const field = (label, input) => `<label class="field"><span class="field-label">${esc(label)}</span>${input}</label>`;
+function peso(name, value, attrs = '') {
+  const safeAttrs = attrs.replace(/\b(?:type|step|inputmode)="[^"]*"/g, '').replace(/\b(min|max)="/g, 'data-$1="');
+  return `<input name="${name}" type="text" inputmode="${/\bmin="\d/.test(attrs) ? 'numeric' : 'text'}" data-clp autocomplete="off" value="${value === '' || value == null ? '' : esc(pesoFormat.format(value))}" ${safeAttrs}>`;
+}
+const inp = (name, value = '', attrs = '') => PESO_FIELDS.has(name) && attrs.includes('type="number"')
+  ? peso(name, value, attrs)
+  : `<input name="${name}" value="${esc(value)}" ${attrs}>`;
 const sel = (name, opts, value) => `<select name="${name}">${opts.map((o) => { const [v, l] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(v)}" ${String(v) === String(value ?? '') ? 'selected' : ''}>${esc(l)}</option>`; }).join('')}</select>`;
 const dur = (min) => { const m = Math.round(min || 0); return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`; };
-const repairTypeSel = (value = '') => sel('repair_type', [['', '— Selecciona —'], ...(S.repair_types || []).map((x) => [x, x]), ...(value && !(S.repair_types || []).includes(value) ? [[value, value]] : [])], value);
 const customInputs = (values = {}) => (S.ticket_custom_fields || []).map((k, i) => field(k, `<input data-custom="${esc(k)}" value="${esc(values[k] || '')}">`)).join('');
 const readCustom = (root) => Object.fromEntries($$('[data-custom]', root).map((x) => [x.dataset.custom, x.value.trim()]).filter(([, v]) => v));
 const PAY_METHODS = Object.entries(LABELS.pay).filter(([method]) => method !== 'store_credit');
@@ -111,21 +254,36 @@ function printHTML(html, cls = '') {
 
 // ------------------------------------------------------------------ boot & auth
 async function boot() {
-  const st = await fetch('/api/status').then((r) => r.json());
-  if (st.setup_required) return renderSetup(st);
-  try { ME = await fetch('/api/me').then((r) => (r.ok ? r.json() : null)); } catch { ME = null; }
-  if (!ME) return renderLogin(st.store_name);
-  S = await GET('/settings');
-  route();
+  try {
+    const st = await GET('/status');
+    if (st.setup_required) return renderSetup(st);
+    const session = await fetch('/api/me');
+    if (session.status === 401) {
+      if (isDemoWorkshop) return location.replace('/#taller-demo');
+      return renderLogin(st.store_name);
+    }
+    if (!session.ok) throw new Error('No se pudo revisar la sesión');
+    ME = await session.json();
+    S = await GET('/settings');
+    return route();
+  } catch (err) {
+    if (err.message === 'Sesión cerrada') return;
+    $('#app').innerHTML = '<div class="auth"><div class="card"><h1>No pudimos abrir el taller</h1><p class="muted">Revisa tu conexión con el servidor.</p><button class="btn primary" data-action="retry-boot">Reintentar</button></div></div>';
+  }
 }
 function renderSetup(st = {}) {
+  if (!st.setup_ready) {
+    $('#app').innerHTML = '<div class="auth"><div class="card"><h1>Falta el código de instalación</h1><p>Configura SETUP_CODE en el servidor y vuelve a abrir esta página.</p><button class="btn primary" data-action="retry-boot">Reintentar</button></div></div>';
+    return;
+  }
   $('#app').innerHTML = `<div class="auth"><form class="card" id="f">
-    <h1>Te damos la bienvenida a OpenRepairPOS</h1><p class="muted">Crea la cuenta de administrador de tu taller.</p>
+    <div class="appearance-bar"><span class="logo-mark" aria-hidden="true"></span>${themeControl()}</div>
+    <h1>Te damos la bienvenida a Fixsum</h1><p class="muted">Crea la cuenta de administrador de tu taller.</p>
     ${field('Nombre del taller', inp('store_name', '', 'required autofocus'))}
     ${field('Tu nombre', inp('name', '', 'required'))}
     ${field('Correo electrónico', inp('email', '', 'type="email" required'))}
     ${field('Contraseña (mínimo 8 caracteres)', inp('password', '', 'type="password" minlength="8" required'))}
-    ${st.setup_code_required ? field('Código de configuración (pídeselo a quien instaló el sistema)', inp('setup_code', '', 'required autocomplete="off"')) : ''}
+    ${field('Código de configuración', inp('setup_code', '', 'type="password" required autocomplete="off"'))}
     <label class="check" style="margin-bottom:14px"><input type="checkbox" name="sample_data"> Cargar datos de ejemplo (órdenes de trabajo, repuestos y precios)</label>
     <button class="btn primary" style="width:100%;justify-content:center">Crear mi taller</button>
     <p class="small muted" style="margin-bottom:0">Puedes completar los datos de tu taller y ajustar el IVA en Configuración.</p></form></div>`;
@@ -133,19 +291,33 @@ function renderSetup(st = {}) {
 }
 function renderLogin(name) {
   $('#app').innerHTML = `<div class="auth"><form class="card" id="f">
-    <h1>${esc(name || 'OpenRepairPOS')}</h1><p class="muted">Inicia sesión para continuar.</p>
+    <div class="appearance-bar"><span class="logo-mark" aria-hidden="true"></span>${themeControl()}</div>
+    <h1>${esc(name || 'Fixsum')}</h1><p class="muted">Inicia sesión para continuar.</p>
     ${field('Correo electrónico', inp('email', '', 'type="email" required autofocus'))}
     ${field('Contraseña', inp('password', '', 'type="password" required'))}
-    <button class="btn primary">Iniciar sesión</button></form></div>`;
+    <div class="row"><button class="btn primary">Iniciar sesión</button><a class="btn" href="/cotizar">Cotizar reparación</a></div></form></div>`;
   $('#f').onsubmit = act(async (e) => { await POST('/login', form(e.target)); boot(); });
 }
 
 // ------------------------------------------------------------------ router & layout
 const NAV = [
-  ['#/', 'Panel', 'tech'], ['#/tickets', 'Órdenes de trabajo', 'tech'], ['#/pos', 'Punto de venta', 'tech'], ['#/customers', 'Clientes', 'tech'],
-  ['#/invoices', 'Ventas', 'tech'], ['#/appointments', 'Agenda', 'tech'], ['#/inventory', 'Inventario', 'tech'],
-  ['#/prices', 'Lista de precios', 'tech'], ['#/purchase-orders', 'Órdenes de compra', 'manager'], ['#/gastos', 'Gastos', 'manager'], ['#/reports', 'Reportes', 'manager'], ['#/impuestos', 'Impuestos', 'manager'], ['#/settings', 'Configuración', 'admin'],
+  ['Taller', [
+    ['#/', 'Panel', 'tech', 'home'], ['#/tickets', 'Órdenes de trabajo', 'tech', 'work', 'Órdenes'],
+    ['#/pos', 'Punto de venta', 'tech', 'pos', 'Venta'], ['#/customers', 'Clientes', 'tech', 'users'],
+    ['#/appointments', 'Agenda', 'tech', 'calendar'],
+  ]],
+  ['Inventario', [
+    ['#/inventory', 'Inventario', 'tech', 'box'], ['#/prices', 'Lista de precios', 'tech', 'tag'],
+    ['#/purchase-orders', 'Órdenes de compra', 'manager', 'cart'],
+  ]],
+  ['Administración', [
+    ['#/invoices', 'Ventas', 'tech', 'receipt'], ['#/gastos', 'Gastos', 'manager', 'receipt'],
+    ['#/reports', 'Reportes', 'manager', 'chart'], ['#/impuestos', 'Impuestos', 'manager', 'chart'],
+    ['#/settings', 'Configuración', 'admin', 'settings'],
+  ]],
 ];
+const navLink = ([href, title, , symbol, short], compact = false) =>
+  `<a href="${href}" data-nav>${icon(symbol)}<span>${compact && short || title}</span></a>`;
 const ROUTES = [
   [/^\/$/, pageDashboard], [/^\/tickets$/, pageTickets], [/^\/tickets\/new$/, pageNewTicket], [/^\/tickets\/(\d+)$/, pageTicket],
   [/^\/customers$/, pageCustomers], [/^\/customers\/(\d+)$/, pageCustomer], [/^\/inventory$/, pageInventory], [/^\/inventory\/(\d+)$/, pageItem],
@@ -154,104 +326,237 @@ const ROUTES = [
   [/^\/gastos$/, pageGastos], [/^\/reports$/, pageReports], [/^\/impuestos$/, pageImpuestos], [/^\/settings(?:\/(\w+))?$/, pageSettings],
 ];
 window.addEventListener('hashchange', () => ME && route());
+const mobileNav = matchMedia('(max-width: 820px)');
+mobileNav.addEventListener('change', () => showMenu(false));
+
+function clockContents() {
+  const time = ME.clocked_in ? ME.clock_in : ME.clock_out;
+  return `<div class="clock-status"><span class="stat-icon ${ME.clocked_in ? 'green' : ''}">${icon('clock')}</span><span><b>${ME.clocked_in ? 'Jornada activa' : 'Fuera de jornada'}</b>${time ? `<small>${ME.clocked_in ? 'Entrada' : 'Última salida'} · ${esc(dt(time))}</small>` : '<small>Marca la entrada para iniciar tu jornada.</small>'}</span></div>
+    <button type="button" class="btn ${ME.clocked_in ? '' : 'primary'}" data-action="clock">${ME.clocked_in ? 'Marcar salida' : 'Marcar entrada'}</button>`;
+}
+let clockPending = false;
+async function toggleClock(event) {
+  if (clockPending || !ME) return;
+  const buttons = $$('[data-action="clock"]');
+  clockPending = true;
+  for (const button of buttons) { button.disabled = true; button.setAttribute('aria-busy', 'true'); }
+  const focused = event.target.closest('button');
+  const box = focused?.closest('[data-clock]');
+  try {
+    const state = await POST('/clock/' + (ME.clocked_in ? 'out' : 'in'));
+    if (!ME) return;
+    Object.assign(ME, state);
+    $$('[data-clock]').forEach((panel) => { panel.innerHTML = clockContents(); });
+    if (box?.isConnected) $('[data-action="clock"]', box).focus({ preventScroll: true });
+    toast(state.clocked_in ? 'Entrada registrada' : 'Salida registrada');
+  } catch (err) { if (err.message !== 'Sesión cerrada') toast(err.message, true); }
+  finally {
+    clockPending = false;
+    for (const button of buttons) { button.disabled = false; button.removeAttribute('aria-busy'); }
+  }
+}
+
+function showMenu(open, moveFocus = false) {
+  const side = $('#side');
+  if (!side) return;
+  const isOpen = open && mobileNav.matches;
+  const toggle = $('[data-action="menu"]');
+  side.classList.toggle('open', isOpen);
+  side.inert = mobileNav.matches && !isOpen;
+  $('#main').inert = isOpen;
+  toggle.setAttribute('aria-expanded', String(isOpen));
+  $('#menu-backdrop').hidden = !isOpen;
+  if (moveFocus) (isOpen ? $('.side-close', side) : toggle).focus();
+}
+
 function shell() {
   if ($('#main')) return $('#main');
   $('#app').innerHTML = `<div class="shell">
-    <aside class="side" id="side"><div class="logo"><i></i>${esc(S.store_name)}</div>
-      <nav>${NAV.filter((n) => isRole(n[2])).map(([h, l]) => `<a href="${h}">${l}</a>`).join('')}</nav>
-      <div class="foot"><div><b>${esc(ME.name)}</b> · ${esc(label('roles', ME.role))}</div>
-        <div class="row" style="margin-top:6px"><button class="btn sm" id="clock">${ME.clocked_in ? 'Marcar salida' : 'Marcar entrada'}</button><a href="#" id="logout">Cerrar sesión</a></div>
-        <div style="margin-top:10px"><a href="https://openrepairpos.com" target="_blank" rel="noopener">OpenRepairPOS</a> · Software libre y gratuito</div></div>
-    </aside><main id="main"></main></div>`;
+    <button type="button" id="menu-backdrop" class="menu-backdrop" data-action="close-menu" aria-label="Cerrar menú" tabindex="-1" hidden></button>
+    <aside class="side" id="side"><div class="side-header"><a class="logo" href="#/" data-nav><span class="logo-mark" aria-hidden="true"></span><span><b id="shop-name">${esc(S.store_name)}</b><small>Fixsum</small></span></a>
+      <button type="button" class="btn icon-btn side-close" data-action="close-menu" aria-label="Cerrar menú">${icon('close')}</button></div>
+      <nav class="desktop-nav" aria-label="Menú del taller">${NAV.map(([group, links]) => `<div class="nav-group"><p>${group}</p>${links.filter(([, , role]) => isRole(role)).map((link) => navLink(link)).join('')}</div>`).join('')}</nav>
+      <div class="foot"><div class="account-row"><div class="account-name"><span class="account-avatar" aria-hidden="true">${esc(ME.name.trim().slice(0, 1).toUpperCase())}</span><span><b>${esc(ME.name)}</b><small>${esc(label('roles', ME.role))}</small></span></div><button type="button" class="btn icon-btn" id="logout" aria-label="Cerrar sesión" title="Cerrar sesión">${icon('logout')}</button></div>
+        <div class="clock-panel compact" data-clock>${clockContents()}</div>
+        ${themeControl()}</div>
+    </aside>
+    ${isDemoWorkshop ? '<div class="workspace-main"><div class="workshop-demo-bar"><span>Modo demo · Usa datos ficticios</span><a href="/">Volver al inicio</a></div>' : ''}
+    <main id="main" tabindex="-1"></main>${isDemoWorkshop ? '</div>' : ''}
+    <nav class="dock" aria-label="Navegación rápida">${NAV[0][1].slice(0, 4).map((link) => navLink(link, true)).join('')}
+      <button type="button" data-action="menu" aria-controls="side" aria-expanded="false">${icon('more')}<span>Más</span></button>
+    </nav></div>`;
   drawTimerBadge();
-  $('#logout').onclick = act(async () => { await POST('/logout'); ME = null; boot(); });
-  $('#clock').onclick = act(async (e) => { const r = await POST('/clock/' + (ME.clocked_in ? 'out' : 'in')); ME.clocked_in = r.clocked_in; $('#clock').textContent = r.clocked_in ? 'Marcar salida' : 'Marcar entrada'; toast(r.clocked_in ? 'Entrada registrada' : 'Salida registrada'); });
+  $('#logout').onclick = act(async () => {
+    await POST('/logout');
+    ME = null;
+    if (isDemoWorkshop) location.replace('/#taller-demo');
+    else boot();
+  });
+  $('.side').addEventListener('click', (e) => { if (e.target.closest('[data-nav]') && $('.side.open')) showMenu(false, true); });
   return $('#main');
 }
-function refreshLogo() { const l = $('.logo'); if (l) l.innerHTML = `<i></i>${esc(S.store_name)}`; document.title = `${S.store_name} · OpenRepairPOS`; }
+function refreshLogo() { const name = $('#shop-name'); if (name) name.textContent = S.store_name; document.title = `${S.store_name} · Fixsum`; }
 function drawTimerBadge() {
   let b = $('#timer-badge');
-  if (!b) { b = document.createElement('a'); b.id = 'timer-badge'; b.className = 'pill ok'; b.style.cssText = 'display:block;margin:10px 10px 0;text-align:center'; $('.side nav')?.after(b); }
+  if (!b) { b = document.createElement('a'); b.id = 'timer-badge'; b.className = 'timer-badge'; $('.desktop-nav')?.after(b); }
   const r = ME.running_timer;
   b.hidden = !r;
-  if (r) { b.href = '#/tickets/' + r.ticket_id; b.textContent = `⏱ Temporizador en curso · ${r.number}`; }
+  if (r) { b.href = '#/tickets/' + r.ticket_id; b.innerHTML = `${icon('clock')}<span>Temporizador · ${esc(r.number)}</span>`; }
 }
 async function route() {
-  const path = location.hash.replace(/^#/, '').split('?')[0] || '/';
+  const requestedHash = location.hash;
+  const intake = $('#tf[data-dirty="1"]');
+  const dialog = $('dialog[open][data-dirty="1"]');
+  const editingHash = intake?.dataset.route ?? dialog?.dataset.route;
+  if (editingHash != null && editingHash !== requestedHash && !confirm('¿Salir y descartar los cambios sin guardar?')) {
+    history.replaceState(null, '', editingHash);
+    return;
+  }
+  const path = requestedHash.replace(/^#/, '').split('?')[0] || '/';
   const need = [[/^\/settings/, 'admin'], [/^\/(reports|purchase-orders|gastos|impuestos)(\/|$)/, 'manager']].find(([re]) => re.test(path))?.[1];
   const main = shell();
-  $('#side').classList.remove('open');
-  $$('.side nav a').forEach((a) => a.classList.toggle('on', a.getAttribute('href') === '#' + (path.match(/^\/[\w-]*/)?.[0] || '/')));
-  if (need && !isRole(need)) { main.innerHTML = pageTop('Sin acceso') + `<div class="card empty">Esta página requiere el rol ${esc(LABELS.roles[need])}. Pídele acceso al administrador del taller.</div>`; return; }
+  closeModal();
+  showMenu(false);
+  const previousPath = main.dataset.path;
+  main.dataset.path = path;
+  const section = '#' + (path.match(/^\/[\w-]*/)?.[0] || '/');
+  $$('nav [data-nav]').forEach((a) => {
+    const current = a.getAttribute('href') === section;
+    a.classList.toggle('on', current);
+    if (current) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
+  });
+  $('[data-action="menu"]').classList.toggle('on', !$('.dock a.on'));
+  const page = document.createElement('div');
+  const changed = previousPath && previousPath !== path;
+  page.className = changed ? 'page page-transition' : 'page';
+  page.innerHTML = loadingView(path);
+  main.replaceChildren(page);
+  if (changed) { window.scrollTo(0, 0); main.focus({ preventScroll: true }); }
+  if (need && !isRole(need)) { page.innerHTML = pageTop('Sin acceso') + `<div class="card empty">Esta página requiere el rol ${esc(LABELS.roles[need])}. Pídele acceso al administrador del taller.</div>`; return; }
   for (const [re, fn] of ROUTES) {
     const m = path.match(re);
     if (m) {
-      main.innerHTML = '<div class="muted">Cargando…</div>';
-      try { await fn(main, ...m.slice(1)); } catch (e) { if (e.message !== 'Sesión cerrada') main.innerHTML = `<div class="card empty">${esc(e.message)}</div>`; }
+      try { await fn(page, ...m.slice(1)); } catch (e) {
+        if (page.isConnected && e.message !== 'Sesión cerrada') page.innerHTML = pageTop('No pudimos cargar la página') + `<div class="card empty" role="alert"><p>${esc(e.message)}</p><button class="btn" data-action="retry-page">Reintentar</button></div>`;
+      }
       return;
     }
   }
-  main.innerHTML = '<div class="card empty">Página no encontrada</div>';
+  page.innerHTML = pageTop('Página no encontrada') + '<a class="btn" href="#/">Volver al panel</a>';
 }
-const pageTop = (title, actions = '') => `<div class="top"><div class="row"><button class="btn sm menu-btn" data-action="menu" aria-label="Menú">☰</button><h1>${title}</h1></div><div class="actions">${actions}</div></div>`;
+const pageTop = (title, actions = '') => `<header class="top"><h1>${title}</h1>${actions ? `<div class="actions">${actions}</div>` : ''}</header>`;
+const searchBox = (attrs) => `<span class="search-box">${icon('search')}<input type="search" ${attrs}></span>`;
+
+function resultLoader(box, request, render) {
+  let timer;
+  let version = 0;
+  return function load(delay = 0) {
+    clearTimeout(timer);
+    const current = ++version;
+    const refresh = async () => {
+      if (!box.isConnected) return;
+      box.setAttribute('aria-busy', 'true');
+      try {
+        const rows = await request();
+        if (box.isConnected && current === version) render(rows);
+      } catch (error) {
+        if (box.isConnected && current === version && error.message !== 'Sesión cerrada') {
+          box.innerHTML = `<div class="empty" role="alert"><p>${esc(error.message)}</p><button type="button" class="btn sm">Reintentar</button></div>`;
+          $('button', box).onclick = () => load();
+        }
+      } finally {
+        if (current === version) box.removeAttribute('aria-busy');
+      }
+    };
+    if (delay) timer = setTimeout(refresh, delay);
+    else return refresh();
+  };
+}
 
 // ------------------------------------------------------------------ dashboard
 async function pageDashboard(el) {
   const x = await GET('/dashboard');
-  el.innerHTML = pageTop('Panel', `<a class="btn primary" href="#/tickets/new">+ Nueva orden de trabajo</a><a class="btn" href="#/pos">Nueva venta</a>`) + `
-  <div class="grid g4">
-    <div class="card stat"><div class="n">${x.open_tickets}</div><div class="l">Órdenes abiertas</div></div>
-    <div class="card stat ${x.overdue ? 'alert' : ''}"><div class="n">${x.overdue}</div><div class="l">Atrasadas</div></div>
-    <div class="card stat"><div class="n">${x.ready_for_pickup}</div><div class="l">Listas para retiro</div></div>
-    <div class="card stat"><div class="n">${money(x.today_revenue)}</div><div class="l">Ventas de hoy</div></div>
-  </div>
-  <div class="split" style="margin-top:14px">
-    <div class="card"><h2>Reparaciones abiertas</h2>${ticketTable(x.recent)}<div style="margin-top:8px"><a href="#/tickets">Ver todas las órdenes →</a></div></div>
-    <div class="grid">
-      <div class="card"><h2>Citas de hoy</h2>${x.today_appointments.length ? x.today_appointments.map((a) => `<div class="note"><b>${esc(a.starts_at.slice(11, 16))}</b> ${esc(a.title)}<div class="small muted">${esc(a.customer_name || '')} ${esc(a.customer_phone || '')}</div></div>`).join('') : '<div class="muted">Sin citas agendadas.</div>'}</div>
-      <div class="card ${x.low_stock.length && S.supplier_search_enabled && S.supplier_search_url && isRole('manager') ? 'supplier' : ''}"><h2>Stock bajo (${x.low_stock.length})</h2>
-        ${x.low_stock.slice(0, 6).map((i) => `<div class="row" style="justify-content:space-between"><span>${esc(i.name)}</span><span class="pill bad">${i.stock} disponibles</span></div>`).join('') || '<div class="muted">Hay stock suficiente.</div>'}
-        ${x.low_stock.length && isRole('manager') ? `<div style="margin-top:10px"><a class="btn sm primary" href="#/purchase-orders">Ver lista de reposición</a></div>` : ''}</div>
-      <div class="card"><h2>Por estado</h2>${x.by_status.map((s) => `<div class="row" style="justify-content:space-between;margin:4px 0">${statusPill(s.status)}<b>${s.n}</b></div>`).join('') || '<div class="muted">Sin órdenes abiertas.</div>'}</div>
-    </div>
-  </div>`;
-  bindRows(el);
+  if (!el.isConnected) return;
+  const date = new Intl.DateTimeFormat('es-CL', { dateStyle: 'full' }).format(new Date());
+  const stats = [
+    ['Órdenes abiertas', x.open_tickets, 'work', 'blue'],
+    ['Atrasadas', x.overdue, 'clock', x.overdue ? 'red' : ''],
+    ['Listas para retiro', x.ready_for_pickup, 'check', 'green'],
+    ['Ventas de hoy', money(x.today_revenue), 'pos', 'green'],
+  ];
+  el.innerHTML = `<header class="dashboard-hero"><div class="hero-intro"><p>${esc(date)}</p><h1>Panel del taller</h1></div>
+    <div class="hero-actions"><a class="btn primary" href="#/tickets/new">${icon('plus')}Nueva orden</a><a class="btn" href="#/pos">${icon('pos')}Nueva venta</a></div></header>
+    <section class="card clock-panel" data-clock aria-label="Jornada de trabajo">${clockContents()}</section>
+    <div class="dashboard-stats">${stats.map(([label, value, symbol, tone]) => `<div class="card stat"><span class="stat-icon ${tone}">${icon(symbol)}</span><div class="l">${label}</div><div class="n">${value}</div></div>`).join('')}</div>
+    <div class="split dashboard-content">
+      <section class="card ticket-card"><header class="section-header"><h2>Reparaciones abiertas</h2><a class="text-link" href="#/tickets">Ver órdenes${icon('right')}</a></header>${ticketList(x.recent)}</section>
+      <div class="grid dashboard-aside">
+        <section class="card"><header class="section-header"><h2>Citas de hoy</h2><a class="text-link" href="#/appointments">Agenda${icon('right')}</a></header>
+          ${x.today_appointments.length ? x.today_appointments.map((a) => `<div class="activity-row"><b>${esc(a.starts_at.slice(11, 16))}</b><div><b>${esc(a.title)}</b><div class="small muted">${esc(a.customer_name || '')}</div></div></div>`).join('') : '<div class="overview-empty">'+ icon('calendar') + '<span>Sin citas agendadas.</span></div>'}</section>
+        <section class="card"><header class="section-header"><h2>Stock bajo</h2>${isRole('manager') ? `<a class="text-link" href="#/purchase-orders">Reposición${icon('right')}</a>` : ''}</header>
+          ${x.low_stock.slice(0, 6).map((i) => `<div class="activity-row stock-row"><span>${esc(i.name)}</span><span class="pill ${i.stock <= 0 ? 'bad' : 'warn'}">${i.stock} disp.</span></div>`).join('') || '<div class="overview-empty">'+ icon('box') + '<span>Hay stock suficiente.</span></div>'}</section>
+        <section class="card"><h2>Órdenes por estado</h2>${x.by_status.map((s) => `<div class="activity-row stock-row">${statusPill(s.status)}<b>${s.n}</b></div>`).join('') || '<div class="muted">Sin órdenes abiertas.</div>'}</section>
+      </div>
+    </div>`;
 }
-function ticketTable(rows) {
+function ticketList(rows) {
   if (!rows.length) return '<div class="empty">Sin órdenes de trabajo.</div>';
-  return `<div class="table-wrap"><table><tr><th>OT</th><th>Cliente</th><th>Equipo</th><th>Estado</th><th>Entrega estimada</th><th>Técnico</th></tr>
-    ${rows.map((t) => `<tr class="click ${t.overdue ? 'overdue' : ''}" data-href="#/tickets/${t.id}"><td class="mono">${esc(t.number)}</td><td>${esc(t.customer_name)}<div class="small muted">${esc(t.customer_phone)}</div></td>
-      <td>${esc([t.brand, t.model].join(' ').trim() || label('device', t.device_type))}<div class="small muted">${esc((t.issue || '').slice(0, 60))}</div></td><td>${statusPill(t.status)}</td>
-      <td>${t.overdue ? `<span class="pill bad">${d(t.due_date)}</span>` : d(t.due_date)}</td><td>${esc(t.assigned_name || '')}</td></tr>`).join('')}</table></div>`;
+  return `<ul class="ticket-list">${rows.map((t) => `<li><a class="ticket-row" href="#/tickets/${t.id}">
+    <span class="ticket-icon">${icon('work')}</span>
+    <span class="ticket-main"><strong>${esc([t.brand, t.model].join(' ').trim() || label('device', t.device_type))}</strong>
+      <span class="ticket-meta">${esc(t.number)} · ${esc(t.customer_name)}${t.assigned_name ? ` · ${esc(t.assigned_name)}` : ''}</span>
+      ${t.issue ? `<span class="ticket-issue">${esc(t.issue)}</span>` : ''}</span>
+    <span class="ticket-status">${statusPill(t.status)}${t.due_date ? `<small class="${t.overdue ? 'overdue-text' : ''}">${t.overdue ? 'Atrasada · ' : 'Entrega · '}${esc(d(t.due_date))}</small>` : ''}</span>
+    <span class="ticket-next">${icon('right')}</span></a></li>`).join('')}</ul>`;
 }
-const bindRows = (el) => $$('tr[data-href]', el).forEach((tr) => (tr.onclick = () => (location.hash = tr.dataset.href)));
+const bindRows = (el) => $$('tr[data-href]', el).forEach((tr) => {
+  const cell = tr.cells[0];
+  if (cell && !cell.querySelector('a')) {
+    const link = document.createElement('a');
+    link.href = tr.dataset.href;
+    link.append(...cell.childNodes);
+    cell.append(link);
+  }
+  tr.onclick = (e) => { if (!e.target.closest('a, button, input, select, textarea')) location.hash = tr.dataset.href; };
+});
 
 // ------------------------------------------------------------------ tickets
 async function pageTickets(el) {
-  const view = localStorage.getItem('orp_ticket_view') || 'list';
+  let view = localStorage.getItem('orp_ticket_view') === 'kanban' ? 'kanban' : 'list';
   const users = await GET('/users');
-  el.innerHTML = pageTop('Órdenes de trabajo', `<a class="btn primary" href="#/tickets/new">+ Nueva orden de trabajo</a>`) + `
-    <div class="card" style="margin-bottom:14px"><form class="row" id="flt">
-      <input class="grow" name="q" placeholder="Busca por número, cliente, teléfono, IMEI o equipo…" autofocus>
-      ${sel('status', [['', 'Todos los estados'], ...S.ticket_statuses], '')}
-      ${sel('assigned_to', [['', 'Todos los técnicos'], ...users.map((u) => [u.id, u.name])], '')}
-      <label class="check"><input type="checkbox" name="open" checked> Solo abiertas</label>
-      <span class="row"><button type="button" class="btn sm ${view === 'list' ? 'primary' : ''}" data-v="list">Lista</button><button type="button" class="btn sm ${view === 'kanban' ? 'primary' : ''}" data-v="kanban">Tablero</button></span>
-    </form></div><div id="res"></div>`;
-  const load = async () => {
-    const f = form($('#flt'));
+  if (!el.isConnected) return;
+  el.innerHTML = pageTop('Órdenes de trabajo', `<a class="btn primary" href="#/tickets/new">${icon('plus')}Nueva orden</a>`) + `
+    <form class="card ticket-filters" id="flt">
+      <div class="filters-top">${searchBox('name="q" aria-label="Buscar órdenes de trabajo" placeholder="Busca por cliente, OT, equipo o IMEI…"')}
+        <div class="segmented" aria-label="Vista de órdenes"><button type="button" data-v="list" aria-pressed="${view === 'list'}">Lista</button><button type="button" data-v="kanban" aria-pressed="${view === 'kanban'}">Tablero</button></div>
+      </div>
+      <details class="filter-details"><summary>Filtros</summary><div class="row filter-row">
+        ${field('Estado', sel('status', [['', 'Todos los estados'], ...S.ticket_statuses], ''))}
+        ${field('Técnico', sel('assigned_to', [['', 'Todos los técnicos'], ...users.map((u) => [u.id, u.name])], ''))}
+      </div></details>
+      <label class="check open-filter"><input type="checkbox" name="open" checked> Solo abiertas</label>
+    </form><div id="res" class="search-results"><div class="card" aria-hidden="true">${skeletonRows()}</div><span class="sr-only" role="status">Cargando órdenes…</span></div>`;
+  const filters = $('#flt', el);
+  const results = $('#res', el);
+  const load = resultLoader(results, () => {
+    const f = form(filters);
     const qs = new URLSearchParams({ q: f.q, status: f.status, open: f.open ? '1' : '' });
     if (f.assigned_to) qs.set('assigned_to', f.assigned_to);
-    const rows = await GET('/tickets?' + qs);
-    const v = localStorage.getItem('orp_ticket_view') || 'list';
-    $('#res').innerHTML = v === 'kanban' ? kanban(rows) : `<div class="card">${ticketTable(rows)}</div>`;
-    bindRows(el);
-    if (v === 'kanban') bindKanban(load);
-  };
-  let t; $('#flt').oninput = () => { clearTimeout(t); t = setTimeout(load, 200); };
-  $('#flt').onsubmit = (e) => e.preventDefault();
-  $$('[data-v]', el).forEach((b) => (b.onclick = () => { localStorage.setItem('orp_ticket_view', b.dataset.v); $$('[data-v]', el).forEach((x) => x.classList.toggle('primary', x === b)); load(); }));
-  load();
+    return GET('/tickets?' + qs);
+  }, (rows) => {
+    results.innerHTML = view === 'kanban' ? kanban(rows) : `<div class="card ticket-card">${ticketList(rows)}</div>`;
+    if (view === 'kanban') bindKanban(load);
+  });
+  filters.oninput = (e) => load(e.target.name === 'q' ? 180 : 0);
+  filters.onsubmit = (e) => { e.preventDefault(); load(); };
+  $$('[data-v]', el).forEach((b) => (b.onclick = () => {
+    view = b.dataset.v;
+    localStorage.setItem('orp_ticket_view', view);
+    $$('[data-v]', el).forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    load();
+  }));
+  await load();
 }
 function kanban(rows) {
   const statuses = S.ticket_statuses.filter((s) => !S.closed_statuses.includes(s) || rows.some((r) => r.status === s));
@@ -269,15 +574,19 @@ function bindKanban(reload) {
 }
 
 function customerPicker(container, onPick) {
-  container.innerHTML = `<div class="row"><input class="grow" id="cq" placeholder="Busca por nombre, teléfono o RUT…" autocomplete="off"><button type="button" class="btn" id="cnew">+ Nuevo cliente</button></div><div id="cres"></div>`;
-  let t;
-  $('#cq', container).oninput = (e) => { clearTimeout(t); t = setTimeout(async () => {
-    const q = e.target.value.trim(); if (!q) return ($('#cres', container).innerHTML = '');
-    const rows = await GET('/customers?q=' + encodeURIComponent(q));
-    $('#cres', container).innerHTML = rows.length ? `<table>${rows.slice(0, 8).map((c) => `<tr class="click" data-id="${c.id}"><td>${esc(c.first_name)} ${esc(c.last_name)}</td><td>${esc(c.phone)}</td><td class="muted">${esc(c.email)}</td></tr>`).join('')}</table>` : '<div class="muted small" style="padding:8px">Sin resultados. Puedes crear un cliente.</div>';
-    $$('tr[data-id]', container).forEach((tr) => (tr.onclick = () => onPick(rows.find((c) => c.id == tr.dataset.id))));
-  }, 200); };
-  $('#cnew', container).onclick = () => editCustomer(null, onPick, $('#cq', container).value);
+  container.innerHTML = `<div class="customer-search">${searchBox('id="cq" aria-label="Buscar cliente" placeholder="Nombre, teléfono o RUT" autocomplete="off"')}<button type="button" class="btn" id="cnew">${icon('plus')}Nuevo cliente</button></div><div id="cres" class="search-results"></div>`;
+  const input = $('#cq', container);
+  const results = $('#cres', container);
+  const load = resultLoader(results, () => {
+    const q = input.value.trim();
+    return q ? GET('/customers?q=' + encodeURIComponent(q)) : null;
+  }, (rows) => {
+    results.innerHTML = !rows ? '' : rows.length ? `<div class="customer-results">${rows.slice(0, 8).map((c) => `<button type="button" class="customer-result" data-id="${c.id}"><span class="ticket-icon">${icon('users')}</span><span><b>${esc(c.first_name)} ${esc(c.last_name)}</b><small>${esc(c.phone || c.email)}</small></span>${icon('right')}</button>`).join('')}</div>` : '<p class="muted small search-empty">Sin resultados. Puedes crear un cliente.</p>';
+    $$('[data-id]', results).forEach((b) => (b.onclick = () => onPick(rows.find((c) => c.id === Number(b.dataset.id)))));
+  });
+  input.oninput = () => load(input.value.trim() ? 160 : 0);
+  input.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); load(); } };
+  $('#cnew', container).onclick = () => editCustomer(null, onPick, input.value);
 }
 function editCustomer(c, done, prefill = '') {
   const isPhone = /^[\d\s()+-]+$/.test(prefill);
@@ -290,72 +599,250 @@ function editCustomer(c, done, prefill = '') {
   $('#cf', m).onsubmit = act(async (e) => { const r = c ? await PUT('/customers/' + c.id, form(e.target)) : await POST('/customers', form(e.target)); closeModal(); done(r); });
 }
 
+const CATALOG_LABELS = { brand: 'Marca', model: 'Modelo', issue: 'Problema frecuente', repair: 'Servicio o tipo de reparación' };
+const otherChoice = '@other';
+const addChoice = '@add';
+
+function catalogField(kind, { required = false } = {}) {
+  const title = CATALOG_LABELS[kind];
+  const other = { brand: 'Otra marca', model: 'Otro modelo', issue: 'Describe el problema', repair: 'Otro servicio o reparación' }[kind];
+  const search = kind === 'model' ? `<div class="model-search" hidden>${field('Buscar modelo', '<input type="search" autocomplete="off" maxlength="100" placeholder="Ej. S24 Ultra">')}<span class="sr-only" role="status"></span></div>` : '';
+  return `<div class="catalog-field" data-catalog="${kind}">${search}${field(title, `<select ${required ? 'required' : ''}></select>`)}
+    <div class="catalog-other" hidden>${field(other, '<input maxlength="100" disabled>')}</div></div>`;
+}
+
+function bindTicketCatalog(root, initial, defaults = {}) {
+  let catalog = initial;
+  const fields = new Map($$('[data-catalog]', root).map((node) => [node.dataset.catalog, {
+    select: $('select', node), custom: $('.catalog-other input', node), panel: $('.catalog-other', node),
+    search: $('.model-search', node),
+  }]));
+  const folded = (value) => String(value ?? '').trim().toLocaleLowerCase('es-CL');
+  const current = (kind) => {
+    const field = fields.get(kind);
+    return !field ? '' : field.select.value === otherChoice ? field.custom.value.trim() : field.select.value;
+  };
+  const values = (kind) => {
+    if (kind !== 'model') return catalog[{ brand: 'brands', issue: 'issues', repair: 'repairs' }[kind]];
+    const brand = folded(current('brand'));
+    const type = root.elements.device_type?.value || defaults.device_type;
+    return catalog.models.filter((m) => folded(m.brand) === brand && (!m.device_type || !type || m.device_type === type)).map((m) => m.name);
+  };
+  const searchText = (value) => folded(value).normalize('NFD').replace(/\p{M}/gu, '');
+  function reveal(field) {
+    const other = field.select.value === otherChoice;
+    field.panel.hidden = field.custom.disabled = !other;
+    field.custom.required = other;
+  }
+  function fill(kind, selected) {
+    const f = fields.get(kind);
+    if (!f) return;
+    const options = new Map(values(kind).map((value) => [folded(value), value]));
+    const selectedOption = options.get(folded(selected));
+    let visible = [...options.values()];
+    if (f.search) {
+      f.search.hidden = options.size < 15;
+      const query = f.search.hidden ? '' : searchText($('input', f.search).value);
+      const status = $('[role="status"]', f.search);
+      status.textContent = '';
+      if (query) {
+        const words = query.split(/\s+/);
+        visible = visible.filter((value) => {
+          const name = searchText(value);
+          return words.every((word) => name.includes(word));
+        });
+        status.textContent = visible.length === 1 ? '1 modelo encontrado' : `${visible.length} modelos encontrados`;
+        if (selectedOption && !visible.includes(selectedOption)) visible.unshift(selectedOption);
+      }
+    }
+    const prompt = visible.length || !f.search || f.search.hidden
+      ? `Selecciona ${CATALOG_LABELS[kind].toLowerCase()}` : 'Sin coincidencias';
+    f.select.replaceChildren(new Option(prompt, ''), ...visible.map((value) => new Option(value, value)), new Option('Otro…', otherChoice));
+    f.select.add(new Option('Agregar al catálogo…', addChoice));
+    f.select.value = selectedOption ?? (selected ? otherChoice : '');
+    f.previous = f.select.value;
+    if (f.select.value === otherChoice) f.custom.value = selected;
+    reveal(f);
+  }
+  function refreshModel(selected = '') {
+    const search = fields.get('model')?.search;
+    if (search) $('input', search).value = '';
+    fill('model', selected);
+  }
+  for (const [kind, f] of fields) {
+    fill(kind, defaults[kind] || '');
+    if (f.search) {
+      const search = $('input', f.search);
+      search.oninput = () => fill(kind, current(kind));
+      search.onkeydown = (event) => {
+        if (event.key === 'Enter') { event.preventDefault(); f.select.focus(); }
+      };
+    }
+    f.select.onchange = () => {
+      if (f.select.value === addChoice) {
+        f.select.value = f.previous;
+        const brand = current('brand');
+        if (kind === 'model' && !brand) { toast('Selecciona la marca antes de agregar un modelo', true); fields.get('brand').select.focus(); return; }
+        const panel = modal(`<h2>Agregar al catálogo</h2><form>${field(CATALOG_LABELS[kind], '<input name="name" maxlength="100" required autofocus>')}${kind === 'model' ? `<p class="muted">Marca: ${esc(brand)}</p>` : ''}<button class="btn primary">Guardar opción</button></form>`, { nested: !!root.closest('dialog') });
+        $('form', panel).onsubmit = act(async (e) => {
+          const { name } = form(e.target);
+          catalog = await POST('/ticket-options', { kind, name, brand });
+          if (!root.isConnected) return;
+          closeModal(panel.closest('dialog'));
+          if (kind === 'model') $('input', f.search).value = '';
+          fill(kind, name.trim());
+          if (kind === 'brand') refreshModel();
+          f.select.focus();
+        });
+        return;
+      }
+      f.previous = f.select.value;
+      reveal(f);
+      if (kind === 'brand') refreshModel();
+      if (f.select.value === otherChoice) f.custom.focus();
+    };
+    if (kind === 'brand') f.custom.onchange = () => refreshModel(current('model'));
+  }
+  return { current, set: fill, refreshModel };
+}
+
 async function pageNewTicket(el) {
-  const [users, prices] = await Promise.all([GET('/users'), GET('/prices')]);
-  let customer = null;
   const pre = new URLSearchParams(location.hash.split('?')[1] || '');
-  if (pre.get('customer')) customer = await GET('/customers/' + pre.get('customer'));
-  el.innerHTML = pageTop('Nueva orden de trabajo') + `<form id="tf"><div class="split"><div class="grid">
-    <div class="card"><h2>Cliente</h2><div id="cust"></div></div>
-    <div class="card"><h2>Equipo</h2><div class="grid g3">
-      ${field('Tipo', sel('device_type', Object.entries(LABELS.device), 'Phone'))}
-      ${field('Marca', inp('brand', '', 'list="brands" placeholder="Apple"'))}${field('Modelo', inp('model', '', 'placeholder="iPhone 13"'))}
-      ${field('IMEI / Número de serie', inp('serial'))}${field('Clave de desbloqueo o patrón', inp('passcode'))}${field('Prioridad', sel('priority', Object.entries(LABELS.priority), 'normal'))}</div>
-      <datalist id="brands">${['Apple', 'Samsung', 'Google', 'Motorola', 'OnePlus', 'LG', 'Huawei', 'Xiaomi', 'Dell', 'HP', 'Lenovo'].map((b) => `<option value="${b}">`).join('')}</datalist>
-      ${(S.ticket_custom_fields || []).length ? `<div class="grid g3">${customInputs()}</div>` : ''}
-      ${field('Problema informado por el cliente', '<textarea name="issue" required></textarea>')}
-      ${prices.length ? field('Seleccionar de la lista de precios', `<select id="pp"><option value="">—</option>${prices.map((p) => `<option value="${p.id}">${esc(p.brand)} ${esc(p.model)} – ${esc(p.repair)} (${money(p.price)})</option>`).join('')}</select>`) : ''}
-    </div>
-    <div class="card"><h2>Lista de chequeo de recepción</h2><div class="checks">${S.checklist.map((c, i) => `<label class="check"><input type="checkbox" name="chk_${i}"> ${esc(c)}</label>`).join('')}</div></div>
-  </div><div class="grid">
-    <div class="card"><h2>Reparación</h2>
-      ${field('Tipo de reparación', repairTypeSel())}
-      ${field('Presupuesto', inp('estimate', '', 'type="number" step="1" min="0"'))}
-      <div class="grid g2">${field('Abono recibido', inp('deposit', '', 'type="number" step="1" min="0" placeholder="0"'))}${field('Medio de pago', sel('deposit_method', PAY_METHODS, 'cash'))}</div>
-      ${field('Fecha estimada de entrega', inp('due_date', localDate(new Date(), 1), 'type="date"'))}
-      ${field('Asignar a', sel('assigned_to', [['', 'Sin asignar'], ...users.filter((u) => u.active).map((u) => [u.id, u.name])], ''))}
-      ${field('Garantía (días)', inp('warranty_days', S.default_warranty_days, 'type="number" min="0"'))}
-      <button class="btn primary" style="width:100%;justify-content:center">Crear orden de trabajo</button>
-    </div></div></div></form>`;
+  const customerId = pre.get('customer');
+  const [users, prices, catalog, selectedCustomer] = await Promise.all([GET('/users'), GET('/prices'), GET('/ticket-options'), customerId ? GET('/customers/' + encodeURIComponent(customerId)) : null]);
+  if (!el.isConnected) return;
+  let customer = selectedCustomer;
+  const steps = ['Cliente', 'Equipo y problema', 'Presupuesto y entrega'];
+  el.innerHTML = `<a class="back-link" href="#/tickets">${icon('back')}Órdenes de trabajo</a>` + pageTop('Nueva orden de trabajo') + `<form id="tf" class="intake" novalidate>
+    <ol class="intake-steps" aria-label="Pasos de la orden">${steps.map((name, i) => `<li data-progress="${i}"><span>${i + 1}</span>${name}</li>`).join('')}</ol>
+    <section class="card intake-section" data-step="0"><h2 tabindex="-1">Cliente</h2><div id="cust"></div><p class="field-error" id="customer-error" role="alert" hidden>Selecciona un cliente o crea uno nuevo.</p><p><a href="/privacidad" target="_blank">Aviso de privacidad del taller</a></p></section>
+    <section class="card intake-section" data-step="1" hidden><h2 tabindex="-1">Equipo y problema</h2><div class="grid g3">
+      <div>${field('Tipo de equipo', sel('device_type', Object.entries(LABELS.device), 'Phone'))}<div class="catalog-other" id="other-device" hidden>${field('Otro tipo de equipo', inp('device_other', '', 'maxlength="100" disabled'))}</div></div>
+      ${catalogField('brand')}${catalogField('model')}</div>
+      ${catalogField('issue', { required: true })}
+      ${field('Detalles que informó el cliente (opcional)', '<textarea name="issue_notes" placeholder="Ej. ocurre solo cuando carga"></textarea>')}
+      <details class="disclosure"><summary>Identificación y prioridad del equipo</summary><div class="grid g3">
+        ${field('IMEI / Número de serie', inp('serial'))}${S.can_capture_passcode ? field('Clave de desbloqueo o patrón (opcional)', inp('passcode', '', 'type="password" autocomplete="new-password" maxlength="128"')) : ''}${field('Prioridad', sel('priority', Object.entries(LABELS.priority), 'normal'))}${customInputs()}
+      </div></details>
+      ${S.checklist.length ? `<details class="disclosure"><summary>Lista de chequeo de recepción</summary><div class="checks">${S.checklist.map((c, i) => `<label class="check"><input type="checkbox" name="chk_${i}"> ${esc(c)}</label>`).join('')}</div></details>` : ''}
+    </section>
+    <section class="card intake-section" data-step="2" hidden><h2 tabindex="-1">Presupuesto y entrega</h2>
+      <div class="grid g2">${catalogField('repair')}
+      ${prices.length ? field('Usar precio de referencia', '<select id="pp"></select>') : ''}
+      ${field('Presupuesto (CLP)', inp('estimate', '', 'type="number" step="1" min="0" inputmode="numeric" placeholder="0"'))}
+      ${field('Fecha estimada de entrega', inp('due_date', localDate(new Date(), 1), 'type="date"'))}</div>
+      <details class="disclosure"><summary>Abono, técnico y garantía</summary>
+        ${field('Abono recibido (CLP)', inp('deposit', '', 'type="number" step="1" min="0" inputmode="numeric" placeholder="0"'))}${field('Medio de pago', sel('deposit_method', PAY_METHODS, 'cash'))}
+        ${field('Asignar a', sel('assigned_to', [['', 'Sin asignar'], ...users.filter((u) => u.active).map((u) => [u.id, u.name])], ''))}
+        ${field('Garantía (días)', inp('warranty_days', S.default_warranty_days, 'type="number" min="0"'))}</details>
+    </section><div class="form-actions"><a href="#/tickets" class="btn" id="intake-cancel">Cancelar</a><button type="button" class="btn" id="intake-back" hidden>${icon('back')}Atrás</button><button type="button" class="btn primary" id="intake-next">Continuar${icon('right')}</button><button class="btn primary" id="intake-save" hidden>${icon('check')}Crear orden</button></div></form>`;
+  const formEl = $('#tf', el);
+  const choices = bindTicketCatalog(formEl, catalog);
+  formEl.elements.device_type.onchange = () => {
+    const other = formEl.elements.device_type.value === 'Other';
+    $('#other-device', formEl).hidden = formEl.elements.device_other.disabled = !other;
+    formEl.elements.device_other.required = other;
+    choices.refreshModel();
+    if (other) formEl.elements.device_other.focus();
+  };
+  const priceSelect = $('#pp', el);
+  let step = 0;
+  function showStep(index, focus = true) {
+    formEl.dataset.direction = index < step ? 'back' : 'forward';
+    step = index;
+    $$('[data-step]', formEl).forEach((panel) => { panel.hidden = Number(panel.dataset.step) !== step; });
+    $$('[data-progress]', formEl).forEach((marker) => {
+      const i = Number(marker.dataset.progress);
+      marker.classList.toggle('complete', i < step);
+      if (i === step) marker.setAttribute('aria-current', 'step');
+      else marker.removeAttribute('aria-current');
+    });
+    $('#intake-cancel', el).hidden = step !== 0;
+    $('#intake-back', el).hidden = step === 0;
+    $('#intake-next', el).hidden = step === steps.length - 1;
+    $('#intake-save', el).hidden = step !== steps.length - 1;
+    if (step === 2 && priceSelect) {
+      const current = priceSelect.value;
+      const fits = (kind, value) => !choices.current(kind) || value.toLowerCase() === choices.current(kind).toLowerCase();
+      const matching = prices.filter((p) => (!p.device_type || p.device_type === formEl.elements.device_type.value)
+        && fits('brand', p.brand) && fits('model', p.model));
+      priceSelect.replaceChildren(new Option(matching.length ? 'Sin precio de referencia' : 'Sin precios para este equipo', ''),
+        ...matching.map((p) => new Option(`${p.brand} ${p.model} · ${[p.repair, p.variant].filter(Boolean).join(' · ')} (${money(p.price)})`, p.id)));
+      if (matching.some((p) => String(p.id) === current)) priceSelect.value = current;
+      else clearPriceReference();
+    }
+    if (focus) $(`[data-step="${step}"] h2`, formEl).focus();
+  }
+  function validate(index) {
+    if (index === 0 && !customer) {
+      showStep(index, false);
+      $('#customer-error', el).hidden = false;
+      $('#cq', el).focus();
+      return false;
+    }
+    const invalid = $(':is(input, select, textarea):invalid:not([disabled])', $(`[data-step="${index}"]`, formEl));
+    if (invalid) { showStep(index, false); invalid.reportValidity(); return false; }
+    return true;
+  }
+  $('#intake-next', el).onclick = () => { if (validate(step)) showStep(step + 1); };
+  $('#intake-back', el).onclick = () => showStep(step - 1);
+  showStep(0, false);
   const showCustomer = (c) => {
+    if (customer?.id !== c.id) formEl.dataset.dirty = '1';
     customer = c;
-    $('#cust').innerHTML = `<div class="row" style="justify-content:space-between"><div><b>${esc(c.first_name)} ${esc(c.last_name)}</b><div class="muted small">${esc(c.phone)} ${esc(c.email)}</div></div><button type="button" class="btn sm" id="chg">Cambiar</button></div>`;
-    $('#chg').onclick = () => customerPicker($('#cust'), showCustomer);
+    $('#customer-error', el).hidden = true;
+    $('#cust', el).innerHTML = `<div class="customer-selected"><span class="ticket-icon">${icon('check')}</span><div><b>${esc(c.first_name)} ${esc(c.last_name)}</b><div class="muted small">${esc(c.phone)} ${esc(c.email)}</div></div><button type="button" class="btn sm" id="chg">Cambiar</button></div>`;
+    $('#chg', el).onclick = () => { customer = null; customerPicker($('#cust', el), showCustomer); $('#cq', el).focus(); };
   };
-  customer ? showCustomer(customer) : customerPicker($('#cust'), showCustomer);
-  if ($('#pp')) $('#pp').onchange = (e) => {
+  customer ? showCustomer(customer) : customerPicker($('#cust', el), showCustomer);
+  function clearPriceReference() { delete formEl.dataset.price; delete formEl.dataset.priceItem; delete formEl.dataset.priceDesc; }
+  if (priceSelect) priceSelect.onchange = (e) => {
     const p = prices.find((x) => x.id == e.target.value);
-    if (!p) { const f = $('#tf'); delete f.dataset.price; delete f.dataset.priceItem; delete f.dataset.priceDesc; return; }
-    const f = $('#tf'); f.brand.value = p.brand; f.model.value = p.model; f.estimate.value = p.price; f.warranty_days.value = p.warranty_days;
-    const rt = (S.repair_types || []).find((x) => x.toLowerCase() === p.repair.toLowerCase()) || (S.repair_types || []).find((x) => p.repair.toLowerCase().includes(x.toLowerCase().split(' ')[0]));
-    if (rt) f.repair_type.value = rt;
-    if (!f.issue.value) f.issue.value = p.repair; f.dataset.priceItem = p.item_id || ''; f.dataset.priceDesc = `${p.repair} – ${p.brand} ${p.model}`; f.dataset.price = p.price;
+    if (!p) { clearPriceReference(); return; }
+    choices.set('brand', p.brand); choices.set('model', p.model); choices.set('repair', p.repair);
+    setPeso(formEl.elements.estimate, p.price);
+    formEl.elements.warranty_days.value = p.warranty_days;
+    formEl.dataset.priceItem = p.item_id || '';
+    formEl.dataset.priceDesc = [p.repair, `${p.brand} ${p.model}`, p.variant].filter(Boolean).join(' · ');
+    formEl.dataset.price = p.price;
   };
-  $('#tf').onsubmit = act(async (e) => {
-    if (!customer) throw new Error('Busca o crea un cliente primero');
+  formEl.dataset.route = location.hash;
+  formEl.addEventListener('input', () => { formEl.dataset.dirty = '1'; });
+  formEl.addEventListener('change', () => { formEl.dataset.dirty = '1'; });
+  formEl.onsubmit = act(async (e) => {
+    if (step !== 2) { if (validate(step)) showStep(step + 1); return; }
+    if (![0, 1, 2].every(validate)) return;
     const f = form(e.target);
     const pre_checklist = {}; S.checklist.forEach((c, i) => (pre_checklist[c] = !!f['chk_' + i]));
     const items = e.target.dataset.price ? [{ description: e.target.dataset.priceDesc, unit_price: Number(e.target.dataset.price), kind: 'labor' }] : [];
     // If the price-list entry is linked to a part, reserve it; the repair price covers part + labor.
     if (e.target.dataset.priceItem) items[0] = { item_id: Number(e.target.dataset.priceItem), description: e.target.dataset.priceDesc, unit_price: Number(e.target.dataset.price) };
-    const t = await POST('/tickets', { customer_id: customer.id, device_type: f.device_type, brand: f.brand, model: f.model, serial: f.serial, passcode: f.passcode, priority: f.priority, issue: f.issue, estimate: f.estimate || 0, due_date: f.due_date, assigned_to: f.assigned_to ? Number(f.assigned_to) : null, warranty_days: f.warranty_days, pre_checklist, items, repair_type: f.repair_type, custom: readCustom(e.target), deposit: f.deposit ? { amount: f.deposit, method: f.deposit_method } : null });
+    const t = await POST('/tickets', { customer_id: customer.id, device_type: f.device_type === 'Other' ? f.device_other.trim() : f.device_type, brand: choices.current('brand'), model: choices.current('model'), serial: f.serial, passcode: f.passcode, priority: f.priority, issue: [choices.current('issue'), f.issue_notes.trim()].filter(Boolean).join('\n'), estimate: f.estimate || 0, due_date: f.due_date, assigned_to: f.assigned_to ? Number(f.assigned_to) : null, warranty_days: f.warranty_days, pre_checklist, items, repair_type: choices.current('repair'), custom: readCustom(e.target), deposit: f.deposit ? { amount: f.deposit, method: f.deposit_method } : null });
+    delete formEl.dataset.dirty;
     toast('Orden de trabajo ' + t.number + ' creada');
     location.hash = '#/tickets/' + t.id;
   });
 }
 
 async function pageTicket(el, id) {
-  const [t, users] = await Promise.all([GET('/tickets/' + id), GET('/users')]);
-  const trackUrl = `${S.public_url ? S.public_url.replace(/\/$/, '') : location.origin}/track/${t.tracking_code}`;
+  const [t, users, notifications] = await Promise.all([GET('/tickets/' + id), GET('/users'), GET(`/tickets/${id}/notifications`)]);
+  if (!el.isConnected) return;
+  const trackUrl = !t.tracking_revoked_at && Date.parse(t.tracking_expires_at) > Date.now() ? `${S.public_url ? S.public_url.replace(/\/$/, '') : location.origin}/track/${t.tracking_code}` : '';
   const chk = (obj) => Object.keys(obj).length ? Object.entries(obj).map(([k, v]) => `<span class="pill ${v ? 'ok' : 'bad'}">${v ? '✓' : '✗'} ${esc(k)}</span>`).join(' ') : '<span class="muted">Sin registro</span>';
-  el.innerHTML = pageTop(`OT <span class="mono">${esc(t.number)}</span> ${statusPill(t.status)}`, `
+  el.innerHTML = `<a class="back-link" href="#/tickets">${icon('back')}Órdenes de trabajo</a>` + pageTop(`${esc(t.number)}`, `
       <button class="btn" id="plabel">Imprimir etiqueta</button><button class="btn" id="preceipt">Imprimir comprobante</button>
       ${t.invoice_id ? `<a class="btn primary" href="#/invoices/${t.invoice_id}">Ver venta</a>` : `<button class="btn primary" id="inv">Crear venta</button>`}`) + `
+  <section class="card ticket-progress"><div class="section-header"><h2>Seguimiento de la orden</h2>${statusPill(t.status)}</div><div class="grid g3">
+      ${field('Cambiar estado', sel('status', S.ticket_statuses, t.status))}
+      ${field('Asignada a', isRole('manager') ? sel('assigned_to', [['', 'Sin asignar'], ...users.map((u) => [u.id, u.name])], t.assigned_to || '') : `<div>${esc(t.assigned_name || 'Sin asignar')}</div>`)}
+      ${field('Fecha estimada de entrega', inp('due_date', t.due_date || '', 'type="date"'))}</div>
+      ${S.notify_statuses.length ? `<div class="small muted">Se avisa al cliente en estos estados: ${esc(S.notify_statuses.join(', '))}.</div>` : ''}</section>
   <div class="split"><div class="grid">
     <div class="card"><div class="row" style="justify-content:space-between;align-items:flex-start"><div>
-      <h2>${esc([t.brand, t.model].join(' ').trim() || label('device', t.device_type))}</h2><div class="muted">${esc(label('device', t.device_type))} · IMEI / Número de serie <span class="mono">${esc(t.serial || '—')}</span>${t.passcode ? ` · Clave de desbloqueo <span class="mono">${esc(t.passcode)}</span>` : ''}</div>
+      <h2>${esc([t.brand, t.model].join(' ').trim() || label('device', t.device_type))}</h2><div class="muted">${esc(label('device', t.device_type))} · IMEI / Número de serie <span class="mono">${esc(t.serial || '-')}</span></div>
       <p>${esc(t.issue)}</p>
       ${t.repair_type ? `<span class="pill brand">${esc(t.repair_type)}</span> ` : ''}${Object.entries(t.custom || {}).map(([k, v]) => `<span class="pill">${esc(k)}: ${esc(v)}</span>`).join(' ')}</div><button class="btn sm" id="edit">Editar</button></div>
+      ${t.can_manage_passcode ? `<div class="row" style="margin-top:8px">${t.has_device_passcode ? '<button class="btn sm" id="show-passcode">Mostrar clave</button><button class="btn sm" id="clear-passcode">Quitar clave</button>' : ''}${S.can_capture_passcode ? `<button class="btn sm" id="set-passcode">${t.has_device_passcode ? 'Cambiar clave' : 'Guardar clave'}</button>` : ''}</div>` : ''}
       <h3>Chequeo antes de reparar</h3><div>${chk(t.pre_checklist)}</div>
       <h3 style="margin-top:10px">Chequeo después de reparar</h3><div>${chk(t.post_checklist)} <button class="btn sm" id="post">Registrar</button></div>
     </div>
@@ -368,10 +855,6 @@ async function pageTicket(el, id) {
       <div class="notes" style="margin-top:10px">${t.notes.map((n) => `<div class="note ${n.type === 'system' ? 'system' : ''}"><div class="meta">${dt(n.created_at)} · ${esc(n.user_name || 'Sistema')} ${n.type === 'diagnostic' ? '<span class="pill brand">Visible para el cliente</span>' : n.type === 'internal' ? '<span class="pill">Interna</span>' : ''}</div>${esc(n.body)}</div>`).join('')}</div>
     </div>
   </div><div class="grid">
-    <div class="card"><h2>Estado</h2>${field('Estado', sel('status', S.ticket_statuses, t.status))}
-      ${field('Asignada a', sel('assigned_to', [['', 'Sin asignar'], ...users.map((u) => [u.id, u.name])], t.assigned_to || ''))}
-      ${field('Fecha estimada de entrega', inp('due_date', t.due_date || '', 'type="date"'))}
-      <div class="small muted">Se avisa al cliente en estos estados: ${esc(S.notify_statuses.join(', '))}</div></div>
     <div class="card"><div class="row" style="justify-content:space-between"><h2>Tiempo de trabajo</h2><b>${dur(t.minutes_total)}</b></div>
       ${(() => { const mine = t.time.find((x) => !x.stopped_at && x.user_id === ME.id); return mine ? `<button class="btn danger" id="tstop" style="width:100%;justify-content:center">■ Detener temporizador (desde las ${new Date(mine.started_at).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })})</button>` : `<button class="btn primary" id="tstart" style="width:100%;justify-content:center">▶ Iniciar temporizador</button>`; })()}
       <div class="small" style="margin-top:8px">${t.time.slice(0, 6).map((x) => `<div class="row" style="justify-content:space-between"><span>${esc(x.user_name)} · ${d(x.started_at)}</span><span>${x.stopped_at ? dur(x.minutes) : '<span class="pill ok">En curso</span>'}</span></div>`).join('')}</div>
@@ -381,38 +864,76 @@ async function pageTicket(el, id) {
       ${t.invoice_id ? '' : '<button class="btn sm" id="dadd" style="margin-top:8px">+ Registrar abono</button>'}
       <div class="small muted" style="margin-top:6px">Los abonos se aplican automáticamente al crear la venta.</div></div>
     <div class="card"><h2>Cliente</h2><a href="#/customers/${t.customer_id}"><b>${esc(t.customer_name)}</b></a><div class="muted">${esc(t.customer_phone)}<br>${esc(t.customer_email)}</div>
-      <div class="hr"></div><h3>Enlace de seguimiento</h3><div class="code">${esc(trackUrl)}</div><div class="row" style="margin-top:6px"><button class="btn sm" id="copy">Copiar</button><a class="btn sm" target="_blank" href="${esc(trackUrl)}">Abrir</a></div></div>
-    <div class="card"><h2>Condiciones y firma</h2>${t.signature ? `<img class="sig-img" src="${esc(t.signature)}" alt="Firma"><div class="small muted">Aceptado ${dt(t.terms_accepted_at)}</div>` : `<p class="small muted">${esc(S.terms)}</p><button class="btn" id="sign">Capturar firma</button>`}</div>
+      <div class="hr"></div><h3>Enlace de seguimiento</h3>${trackUrl ? `<div class="code">${esc(trackUrl)}</div><p>Vence ${dt(t.tracking_expires_at)}</p><button class="btn sm" id="copy">Copiar</button> <a class="btn sm" target="_blank" href="${esc(trackUrl)}">Abrir</a>` : '<p>Enlace sin vigencia.</p>'} ${isRole('manager') ? `<button class="btn sm" data-track="renew">Renovar enlace</button> ${trackUrl ? '<button class="btn sm" data-track="revoke">Revocar enlace</button>' : ''}` : ''}</div>
+    <div class="card"><h2>Condiciones y firma</h2>${t.signature ? `<img class="sig-img" src="${esc(t.signature)}" alt="Firma"><div class="small muted">Aceptado ${dt(t.terms_accepted_at)}</div><p>${esc(t.accepted_terms ?? 'Esta firma antigua no tiene una copia verificable de las condiciones aceptadas.')}</p><button class="btn" id="sign">Capturar nueva firma</button>` : `<p class="small muted">${esc(S.terms)}</p><button class="btn" id="sign">Capturar firma</button>`}</div>
+    ${notifications.length ? `<div class="card"><h2>Avisos</h2><ul>${notifications.map((n) => `<li>${dt(n.created_at)} · ${esc({ email: 'Correo', sms: 'SMS', webhook: 'Webhook de aviso', integration: 'Webhook de integración' }[n.channel])} · ${n.state === 'accepted' ? 'Aceptado por el proveedor' : n.state === 'failed' ? 'Falló' : 'Pendiente'}${n.error ? ` · ${esc(n.error)}` : ''}${n.state === 'failed' && isRole('manager') ? ` <button class="btn sm" data-retry-notice="${esc(n.id)}">Reintentar aviso</button>` : ''}</li>`).join('')}</ul></div>` : ''}
     <div class="card small muted">Creada ${dt(t.created_at)}<br>Actualizada ${dt(t.updated_at)}<br>Garantía de ${esc(t.warranty_days)} días</div>
   </div></div>`;
   const reload = () => pageTicket(el, id);
-  const upd = (patch) => act(async () => { await PUT('/tickets/' + t.id, patch()); toast('Guardado'); reload(); });
-  $('[name=status]', el).onchange = (e) => upd(() => ({ status: e.target.value }))();
-  $('[name=assigned_to]', el).onchange = (e) => upd(() => ({ assigned_to: e.target.value ? Number(e.target.value) : null }))();
-  $('[name=due_date]', el).onchange = (e) => upd(() => ({ due_date: e.target.value }))();
-  $('#nf').onsubmit = act(async (e) => { await POST(`/tickets/${t.id}/notes`, form(e.target)); reload(); });
-  $('#copy').onclick = () => navigator.clipboard.writeText(trackUrl).then(() => toast('Enlace copiado'));
+  $$('[data-retry-notice]', el).forEach((button) => button.onclick = act(async () => {
+    await POST(`/notifications/${button.dataset.retryNotice}/retry`);
+    toast('Reintento programado');
+    await reload();
+  }));
+  const upd = (patch) => act(async (e) => {
+    const control = e.currentTarget;
+    const previous = t[control.name] ?? '';
+    try { await PUT('/tickets/' + t.id, patch(control.value)); } catch (error) { control.value = previous; throw error; }
+    toast('Orden actualizada');
+    await reload();
+  });
+  $('[name=status]', el).onchange = upd((value) => ({ status: value }));
+  if (isRole('manager')) $('[name=assigned_to]', el).onchange = upd((value) => ({ assigned_to: value ? Number(value) : null }));
+  $('[name=due_date]', el).onchange = upd((value) => ({ due_date: value }));
+  $('#nf').onsubmit = act(async (e) => { await POST(`/tickets/${t.id}/notes`, form(e.target)); await reload(); });
+  $('[data-track]', el).forEach((button) => button.onclick = act(async () => { if (!confirm('¿Cambiar la vigencia del enlace actual?')) return; await POST('/tickets/' + t.id + '/tracking', { action: button.dataset.track }); await reload(); }));
+  if ($('#copy')) $('#copy').onclick = () => navigator.clipboard.writeText(trackUrl).then(() => toast('Enlace copiado'));
   $$('[data-rm]', el).forEach((b) => (b.onclick = act(async () => { await DEL(`/tickets/${t.id}/items/${b.dataset.rm}`); reload(); })));
-  if ($('#inv')) $('#inv').onclick = () => {
-    const m = modal(`<h2>Crear venta</h2><form id="invoice-form">${field('Tipo de documento', sel('doc_type', Object.entries(DOC_TYPES), 'boleta'))}<button class="btn primary">Crear venta</button></form>`);
-    $('#invoice-form', m).onsubmit = act(async (e) => {
-      const inv = await POST(`/tickets/${t.id}/invoice`, form(e.target));
-      closeModal(); toast('Venta ' + inv.number); location.hash = '#/invoices/' + inv.id;
+  if ($('#inv')) $('#inv').onclick = act(async () => {
+    const preview = await GET(`/tickets/${t.id}/invoice-preview`);
+    if (!el.isConnected) return;
+    if (!preview.line_count) throw new Error('Agrega un repuesto, un servicio o un presupuesto antes de crear la venta');
+    settlementModal({ ...preview, create: true, initial: 'later' }, async (data, payment) => {
+      const inv = await POST(`/tickets/${t.id}/invoice`, { doc_type: data.doc_type, expected_balance: preview.balance, payments: payment ? [payment] : [] });
+      closeModal(); toast('Venta ' + inv.number + ' guardada'); location.hash = '#/invoices/' + inv.id;
     });
-  };
-  $('#addpart').onclick = () => pickItem(async (item, qty) => { await POST(`/tickets/${t.id}/items`, { item_id: item.id, qty }); reload(); });
-  $('#addlabor').onclick = () => {
+  });
+  const attach = async (item, qty) => { await POST(`/tickets/${t.id}/items`, { item_id: item.id, qty }); await reload(); };
+  const pickForOrder = (kind, manual) => pickItem(attach, { kind, onManual: manual, onCreate: isRole('manager')
+    ? (name, qty) => editItem(null, reload, { ticketId: t.id, name, kind, qty }) : null });
+  $('#addpart').onclick = () => pickForOrder('part');
+  $('#addlabor').onclick = () => pickForOrder('service', () => {
     const m = modal(`<h2>Agregar mano de obra</h2><form id="lf">${field('Descripción', inp('description', 'Mano de obra', 'required autofocus'))}${field('Precio', inp('unit_price', '', 'type="number" step="1" required'))}<button class="btn primary">Agregar</button></form>`);
     $('#lf', m).onsubmit = act(async (e) => { await POST(`/tickets/${t.id}/items`, { ...form(e.target), kind: 'labor' }); closeModal(); reload(); });
-  };
+  });
   $('#post').onclick = () => {
     const m = modal(`<h2>Chequeo después de reparar</h2><form id="pf"><div class="checks">${S.checklist.map((c, i) => `<label class="check"><input type="checkbox" name="c${i}" ${t.post_checklist[c] ? 'checked' : ''}> ${esc(c)}</label>`).join('')}</div><div style="margin-top:12px"><button class="btn primary">Guardar</button></div></form>`);
     $('#pf', m).onsubmit = act(async (e) => { const f = form(e.target); const post_checklist = {}; S.checklist.forEach((c, i) => (post_checklist[c] = f['c' + i])); await PUT('/tickets/' + t.id, { post_checklist }); closeModal(); reload(); });
   };
-  $('#edit').onclick = () => {
-    const m = modal(`<h2>Editar equipo</h2><form id="ef"><div class="grid g2">${field('Marca', inp('brand', t.brand))}${field('Modelo', inp('model', t.model))}${field('IMEI / Número de serie', inp('serial', t.serial))}${field('Clave de desbloqueo', inp('passcode', t.passcode))}${field('Presupuesto', inp('estimate', t.estimate, 'type="number" step="1"'))}${field('Prioridad', sel('priority', Object.entries(LABELS.priority), t.priority))}${field('Tipo de reparación', repairTypeSel(t.repair_type))}${customInputs(t.custom)}</div>${field('Problema', `<textarea name="issue">${esc(t.issue)}</textarea>`)}<button class="btn primary">Guardar</button></form>`);
-    $('#ef', m).onsubmit = act(async (e) => { const f = form(e.target); await PUT('/tickets/' + t.id, { ...f, custom: { ...(t.custom || {}), ...readCustom(e.target) } }); closeModal(); reload(); });
+  $('#edit').onclick = act(async () => {
+    const catalog = await GET('/ticket-options');
+    if (!el.isConnected) return;
+    const m = modal(`<h2>Editar equipo</h2><form id="ef"><div class="grid g2">${catalogField('brand')}${catalogField('model')}${field('IMEI / Número de serie', inp('serial', t.serial))}${field('Presupuesto', inp('estimate', t.estimate, 'type="number" min="0" step="1"'))}${field('Prioridad', sel('priority', Object.entries(LABELS.priority), t.priority))}${catalogField('repair')}${customInputs(t.custom)}</div>${field('Problema', `<textarea name="issue">${esc(t.issue)}</textarea>`)}<button class="btn primary">Guardar</button></form>`);
+    const edit = $('#ef', m);
+    const choices = bindTicketCatalog(edit, catalog, { brand: t.brand, model: t.model, repair: t.repair_type, device_type: t.device_type });
+    edit.onsubmit = act(async (e) => { const f = form(e.target); await PUT('/tickets/' + t.id, { ...f, brand: choices.current('brand'), model: choices.current('model'), repair_type: choices.current('repair'), custom: { ...(t.custom || {}), ...readCustom(e.target) } }); closeModal(); await reload(); });
+  });
+  if ($('#show-passcode', el)) $('#show-passcode', el).onclick = act(async () => {
+    const { passcode } = await POST(`/device-passcodes/${t.id}/reveal`);
+    if (!el.isConnected) return;
+    const m = modal('<h2>Clave del equipo</h2><p class="mono" id="device-secret"></p><button class="btn primary" data-action="close-modal">Ocultar</button>');
+    $('#device-secret', m).textContent = passcode;
+    setTimeout(() => { if (m.isConnected) closeModal(m.closest('dialog')); }, 30000);
+  });
+  if ($('#set-passcode', el)) $('#set-passcode', el).onclick = () => {
+    const m = modal(`<h2>Guardar clave del equipo</h2><form id="pf">${field('Clave de desbloqueo o patrón', inp('passcode', '', 'type="password" autocomplete="new-password" maxlength="128" required autofocus'))}<button class="btn primary">Guardar</button></form>`);
+    $('#pf', m).onsubmit = act(async (e) => { await PUT(`/device-passcodes/${t.id}`, form(e.target)); if (m.isConnected) closeModal(m.closest('dialog')); await reload(); });
   };
+  if ($('#clear-passcode', el)) $('#clear-passcode', el).onclick = act(async () => {
+    if (!confirm('¿Quitar la clave guardada de este equipo?')) return;
+    await PUT(`/device-passcodes/${t.id}`, { passcode: null });
+    await reload();
+  });
   if ($('#tstart')) $('#tstart').onclick = act(async () => { await POST(`/tickets/${t.id}/timer/start`); ME.running_timer = { ticket_id: t.id, number: t.number }; drawTimerBadge(); reload(); });
   if ($('#tstop')) $('#tstop').onclick = act(async () => { await POST(`/tickets/${t.id}/timer/stop`); ME.running_timer = null; drawTimerBadge(); reload(); });
   $('#tadd').onclick = () => {
@@ -424,12 +945,18 @@ async function pageTicket(el, id) {
     $('#df', m).onsubmit = act(async (e) => { await POST(`/tickets/${t.id}/deposits`, form(e.target)); closeModal(); toast('Abono registrado'); reload(); });
   };
   $$('[data-dep]', el).forEach((b) => (b.onclick = act(async () => { if (!confirm('¿Quitar el abono? Hazlo solo si ya devolviste el dinero.')) return; await DEL(`/tickets/${t.id}/deposits/${b.dataset.dep}`); reload(); })));
-  if ($('#sign')) $('#sign').onclick = () => signaturePad(async (dataUrl) => { await PUT('/tickets/' + t.id, { signature: dataUrl }); reload(); });
-  $('#plabel').onclick = () => printHTML(`<div style="font-family:monospace;padding:4mm"><div style="font-size:20px;font-weight:700">${esc(t.number)}</div><div>${esc(t.customer_name)} ${esc(t.customer_phone)}</div><div>${esc(t.brand)} ${esc(t.model)}</div><div>${esc((t.issue || '').slice(0, 60))}</div><div>Entrega estimada: ${d(t.due_date)}</div>${t.passcode ? `<div>Clave: ${esc(t.passcode)}</div>` : ''}</div>`, 'label');
-  $('#preceipt').onclick = () => printHTML(`<div class="doc">${docHead('Comprobante de recepción', t.number, t.created_at)}
+  if ($('#sign')) $('#sign').onclick = () => signaturePad(async (dataUrl) => { await PUT('/tickets/' + t.id, { signature: dataUrl, accepted_terms: S.terms }); reload(); });
+  $('#plabel').onclick = () => printHTML(ticketLabel(t), 'label');
+  $('#preceipt').onclick = () => printHTML(ticketReceipt(t, trackUrl));
+}
+function ticketLabel(t) {
+  return `<div style="font-family:monospace;padding:4mm"><div style="font-size:20px;font-weight:700">${esc(t.number)}</div><div>${esc(t.customer_name)} ${esc(t.customer_phone)}</div><div>${esc(t.brand)} ${esc(t.model)}</div><div>${esc((t.issue || '').slice(0, 60))}</div><div>Entrega estimada: ${d(t.due_date)}</div></div>`;
+}
+function ticketReceipt(t, trackUrl) {
+  return `<div class="doc">${docHead('Comprobante de recepción', t.number, t.created_at)}
     <p><b>Cliente:</b> ${esc(t.customer_name)} · ${esc(t.customer_phone)}<br><b>Equipo:</b> ${esc(t.brand)} ${esc(t.model)} · ${esc(t.serial)}<br><b>Problema:</b> ${esc(t.issue)}<br><b>Presupuesto:</b> ${money(t.estimate)} · <b>Entrega estimada:</b> ${d(t.due_date)}${t.deposit_total ? ` · <b>Abono recibido:</b> ${money(t.deposit_total)}` : ''}${Object.entries(t.custom || {}).map(([k, v]) => `<br><b>${esc(k)}:</b> ${esc(v)}`).join('')}</p>
-    <p><b>Consulte el estado de su reparación:</b> ${esc(trackUrl)}</p><p style="font-size:11px">${esc(S.terms)}</p>
-    ${t.signature ? `<img src="${esc(t.signature)}" style="max-width:220px">` : '<p>Firma: ______________________</p>'}</div>`);
+    ${trackUrl ? `<p><b>Seguimiento:</b> ${esc(trackUrl)} · Vence ${dt(t.tracking_expires_at)}</p>` : ''}<p style="font-size:11px">${esc(t.signature ? t.accepted_terms ?? 'Esta firma antigua no tiene una copia verificable de las condiciones aceptadas.' : S.terms)}</p><p><a href="/privacidad">Aviso de privacidad del taller</a></p>
+    ${t.signature ? `<img src="${esc(t.signature)}" style="max-width:220px">` : '<p>Firma: ______________________</p>'}</div>`;
 }
 function docHead(title, number, date, fiscal = false) {
   return `<div class="head"><div><div style="font-size:18px;font-weight:700">${esc(fiscal && S.store_legal_name || S.store_name)}</div>
@@ -445,35 +972,48 @@ function signaturePad(onSave) {
   ctx.lineWidth = 2.5; ctx.lineCap = 'round'; ctx.strokeStyle = '#111';
   const pos = (e) => { const r = c.getBoundingClientRect(); return [(e.clientX - r.left) * (c.width / r.width), (e.clientY - r.top) * (c.height / r.height)]; };
   c.onpointerdown = (e) => { drawing = true; c.setPointerCapture(e.pointerId); ctx.beginPath(); ctx.moveTo(...pos(e)); };
-  c.onpointermove = (e) => { if (!drawing) return; ctx.lineTo(...pos(e)); ctx.stroke(); drawn = true; };
+  c.onpointermove = (e) => { if (!drawing) return; ctx.lineTo(...pos(e)); ctx.stroke(); drawn = true; m.closest('dialog').dataset.dirty = '1'; };
   c.onpointerup = () => (drawing = false);
   $('#clr', m).onclick = () => { ctx.clearRect(0, 0, c.width, c.height); drawn = false; };
   $('#ok', m).onclick = act(async () => { if (!drawn) throw new Error('Firma antes de continuar'); await onSave(c.toDataURL('image/png')); closeModal(); toast('Firma guardada'); });
 }
-function pickItem(onPick, { services = true } = {}) {
-  const m = modal(`<h2>Agregar ítem</h2><div class="row"><input class="grow" id="iq" placeholder="Busca por nombre, SKU o código de barras…" autofocus><input id="qty" type="number" value="1" min="1" style="width:80px"></div><div id="ir" style="margin-top:8px"></div>`, { wide: true });
-  const load = async () => {
-    const rows = (await GET('/items?q=' + encodeURIComponent($('#iq', m).value))).filter((i) => services || i.kind !== 'service');
-    $('#ir', m).innerHTML = `<table>${rows.slice(0, 30).map((i) => `<tr class="click" data-id="${i.id}"><td>${esc(i.name)}<div class="small muted mono">${esc(i.sku)}</div></td><td>${esc(label('kind', i.kind))}</td><td class="right">${i.kind === 'service' ? '' : `${i.stock} en stock`}</td><td class="right">${money(i.price)}</td></tr>`).join('')}</table>`;
-    $$('tr[data-id]', m).forEach((tr) => (tr.onclick = act(async () => { await onPick(rows.find((i) => i.id == tr.dataset.id), Number($('#qty', m).value) || 1); closeModal(); })));
-  };
-  let t; $('#iq', m).oninput = () => { clearTimeout(t); t = setTimeout(load, 150); }; load();
+function pickItem(onPick, { kind, onCreate, onManual } = {}) {
+  const service = kind === 'service';
+  const m = modal(`<h2>${service ? 'Agregar servicio' : 'Agregar repuesto'}</h2><div class="grid g2">${field('Buscar en el catálogo', inp('search', '', 'type="search" placeholder="Nombre, SKU o código" autofocus'))}${field('Cantidad', '<input id="qty" type="number" value="1" min="0.000001" step="any" required>')}</div>
+    <div class="row">${onCreate ? `<button class="btn" id="create-item">${icon('plus')}${service ? 'Crear servicio' : 'Crear repuesto'}</button>` : ''}${onManual ? '<button class="btn" id="manual-item">Mano de obra libre</button>' : ''}</div><div id="ir" class="search-results spaced-results">${skeletonRows()}</div>`, { wide: true });
+  const input = $('[name=search]', m);
+  const qty = $('#qty', m);
+  const results = $('#ir', m);
+  const load = resultLoader(results, () => GET('/items?' + new URLSearchParams({ q: input.value, kind: service ? 'service' : '' })), (items) => {
+    const rows = items.filter((i) => service || i.kind !== 'service').slice(0, 30);
+    results.innerHTML = rows.length ? `<div class="customer-results">${rows.map((i) => `<button class="customer-result btn" type="button" data-id="${i.id}"><span class="ticket-icon">${icon(service ? 'work' : 'box')}</span><span><b>${esc(i.name)}</b><small>${esc(i.sku)}${service ? '' : ` · ${i.stock} en stock`}</small></span><strong>${money(i.price)}</strong></button>`).join('')}</div>` : '<p class="muted">No encontramos coincidencias en el catálogo.</p>';
+    $$('[data-id]', results).forEach((button) => button.onclick = act(async () => {
+      if (!qty.reportValidity()) return;
+      await onPick(rows.find((item) => item.id === Number(button.dataset.id)), Number(qty.value));
+      closeModal();
+    }));
+  });
+  input.oninput = () => load(160);
+  if (onCreate) $('#create-item', m).onclick = () => { if (qty.reportValidity()) onCreate(input.value.trim(), Number(qty.value)); };
+  if (onManual) $('#manual-item', m).onclick = onManual;
+  load();
 }
 
 // ------------------------------------------------------------------ customers
 async function pageCustomers(el) {
-  el.innerHTML = pageTop('Clientes', `<button class="btn primary" id="new">+ Nuevo cliente</button>`) + `<div class="card"><input id="q" placeholder="Busca por nombre, teléfono, correo, empresa o RUT…" autofocus><div id="res" style="margin-top:10px"></div></div>`;
-  const load = async () => {
-    const rows = await GET('/customers?q=' + encodeURIComponent($('#q').value));
-    $('#res').innerHTML = rows.length ? `<div class="table-wrap"><table><tr><th>Nombre</th><th>Teléfono</th><th>Correo electrónico</th><th>Empresa</th><th class="right">OT</th></tr>${rows.map((c) => `<tr class="click" data-href="#/customers/${c.id}"><td>${esc(c.first_name)} ${esc(c.last_name)}</td><td>${esc(c.phone)}</td><td>${esc(c.email)}</td><td>${esc(c.company)}</td><td class="right">${c.ticket_count}</td></tr>`).join('')}</table></div>` : '<div class="empty">Aún no hay clientes.</div>';
-    bindRows(el);
-  };
-  let t; $('#q').oninput = () => { clearTimeout(t); t = setTimeout(load, 200); };
+  el.innerHTML = pageTop('Clientes', `<button class="btn primary" id="new">${icon('plus')}Nuevo cliente</button>`) + `<div class="card">${searchBox('id="q" aria-label="Buscar clientes" placeholder="Nombre, teléfono, correo, empresa o RUT"')}<div id="res" class="search-results customer-directory">${skeletonRows()}</div></div>`;
+  const box = $('#res', el);
+  const input = $('#q', el);
+  const load = resultLoader(box, () => GET('/customers?q=' + encodeURIComponent(input.value)), (rows) => {
+    box.innerHTML = rows.length ? `<ul class="ticket-list">${rows.map((c) => `<li><a class="ticket-row" href="#/customers/${c.id}"><span class="ticket-icon">${icon('users')}</span><span class="ticket-main"><strong>${esc(c.first_name)} ${esc(c.last_name)}</strong><span class="ticket-meta">${[c.phone, c.email, c.company].filter(Boolean).map(esc).join(' · ')}</span></span><span class="ticket-status"><span class="pill">${c.ticket_count} OT</span></span><span class="ticket-next">${icon('right')}</span></a></li>`).join('')}</ul>` : '<div class="empty">No se encontraron clientes.</div>';
+  });
+  input.oninput = () => load(180);
   $('#new').onclick = () => editCustomer(null, (c) => (location.hash = '#/customers/' + c.id));
-  load();
+  await load();
 }
 async function pageCustomer(el, id) {
   const c = await GET('/customers/' + id);
+  if (!el.isConnected) return;
   el.innerHTML = pageTop(`${esc(c.first_name)} ${esc(c.last_name)}`, `<button class="btn" id="edit">Editar</button>${isRole('manager') ? '<button class="btn" id="credit">Saldo a favor</button>' : ''}<a class="btn primary" href="#/tickets/new?customer=${c.id}">+ Nueva orden de trabajo</a>`) + `
   <div class="split"><div class="grid">
     <div class="card"><h2>OT</h2>${c.tickets.length ? `<table>${c.tickets.map((t) => `<tr class="click" data-href="#/tickets/${t.id}"><td class="mono">${esc(t.number)}</td><td>${esc(t.brand)} ${esc(t.model)}<div class="small muted">${esc(t.issue)}</div></td><td>${statusPill(t.status)}</td><td>${d(t.created_at)}</td></tr>`).join('')}</table>` : '<div class="muted">Sin registros</div>'}</div>
@@ -483,6 +1023,13 @@ async function pageCustomer(el, id) {
     ${c.notes ? `<div class="hr"></div><h3>Notas</h3><div>${esc(c.notes)}</div>` : ''}<div class="small muted" style="margin-top:10px">Cliente desde ${d(c.created_at)}</div></div></div>`;
   bindRows(el);
   $('#edit').onclick = () => editCustomer(c, () => pageCustomer(el, id));
+  if (isRole('admin')) {
+    const button = document.createElement('button');
+    button.className = 'btn';
+    button.textContent = 'Solicitudes de privacidad';
+    button.onclick = act(() => customerPrivacy(c.id, el));
+    el.append(button);
+  }
   if ($('#credit')) $('#credit').onclick = () => {
     const m = modal(`<h2>Ajustar saldo a favor</h2><form id="sf">${field('Monto (usa un valor negativo para descontar)', inp('amount', '', 'type="number" step="1" required autofocus'))}${field('Motivo', inp('reason'))}<button class="btn primary">Guardar</button></form>`);
     $('#sf', m).onsubmit = act(async (e) => { await POST(`/customers/${c.id}/store-credit`, form(e.target)); closeModal(); pageCustomer(el, id); });
@@ -490,19 +1037,52 @@ async function pageCustomer(el, id) {
 }
 
 // ------------------------------------------------------------------ inventory
+async function customerPrivacy(id, el) {
+  const rows = await GET(`/customers/${id}/privacy`);
+  const kinds = [['acceso', 'Acceso'], ['rectificacion', 'Rectificación'], ['supresion', 'Supresión'], ['oposicion', 'Oposición'], ['portabilidad', 'Portabilidad'], ['bloqueo', 'Bloqueo']];
+  const panel = modal(`<h2>Solicitudes de privacidad</h2><form id="new-request">${field('Derecho', sel('kind', kinds))}${field('Fecha de recepción', inp('received_on', today(), 'type="date" required'))}<button class="btn primary">Registrar solicitud</button></form>
+    ${rows.map((r) => `<p><button class="btn" data-request="${r.id}">#${r.id} · ${esc(kinds.find(([key]) => key === r.kind)?.[1])}</button> ${r.resolved_on ? 'Resuelta' : `Vence ${esc(r.due_on)}`}</p>`).join('')}`);
+  $('#new-request', panel).onsubmit = act(async (e) => { await POST(`/customers/${id}/privacy`, form(e.target)); await customerPrivacy(id, el); });
+  $$('[data-request]', panel).forEach((button) => button.onclick = act(async () => {
+    const r = rows.find((row) => row.id === Number(button.dataset.request));
+    const path = `/privacy-requests/${r.id}`;
+    const impact = r.kind === 'supresion' ? await GET(`${path}/anonymize`) : null;
+    const detail = modal(`<h2>Solicitud #${r.id}</h2><p>Plazo ${esc(r.due_on)} · Acuse ${esc(r.acknowledged_on || 'pendiente')} · Identidad ${esc(r.verified_on || 'pendiente')}</p>
+      ${r.resolved_on ? `<p>${esc(r.resolution)} · ${esc(r.delivery)}</p>` : `<form id="review-request">${field('Acción', sel('action', [['acknowledge', 'Registrar acuse'], ['verify', 'Confirmar identidad'], ['extend', 'Registrar prórroga comunicada'], ['resolve', 'Resolver']]))}${field('Resolución fundada', inp('resolution'))}${field('Canal seguro de respuesta', inp('delivery'))}${field('Motivo de conservación', inp('retention_reason'))}${field('Revisión de conservación', inp('review_on', '', 'type="date"'))}<button class="btn primary">Registrar acción</button></form>`}
+      ${impact ? `<p>${impact.tickets} OT · ${impact.invoices_preserved} ventas conservadas · ${impact.orders_on_hold.length} OT protegidas</p>${impact.can_anonymize ? '<button class="btn danger" id="anonymize">Anonimizar datos seleccionados</button>' : '<p>Anonimización no disponible para esta solicitud.</p>'}` : ''}<button class="btn" id="back-privacy">Volver</button>`);
+    $('#back-privacy', detail).onclick = act(() => customerPrivacy(id, el));
+    const review = $('#review-request', detail);
+    if (review) review.onsubmit = act(async (e) => {
+      const data = form(e.target);
+      if (data.action === 'extend' && !confirm('¿Ya comunicaste la prórroga al titular?')) return;
+      await PUT(path, { ...data, communicated: data.action === 'extend' });
+      await customerPrivacy(id, el);
+    });
+    const anonymize = $('#anonymize', detail);
+    if (anonymize) anonymize.onclick = act(async () => {
+      if (!confirm('¿Verificaste la restauración del respaldo y revisaste qué datos deben conservarse? Los datos seleccionados se borrarán de la base activa.')) return;
+      await POST(`${path}/anonymize`, { customer_id: id, backup_verified: true });
+      closeModal();
+      await pageCustomer(el, id);
+    });
+  }));
+}
+
 async function pageInventory(el) {
   el.innerHTML = pageTop('Inventario', `${isRole('manager') ? '<button class="btn" id="imp">Importar CSV</button><button class="btn" id="count">Conteo de stock</button><button class="btn primary" id="new">+ Nuevo ítem</button>' : ''}`) + `
-    <div class="card"><div class="row"><input class="grow" id="q" placeholder="Busca por nombre, SKU o código de barras…" autofocus>${sel('kind', [['', 'Todos los tipos'], ['part', 'Repuestos'], ['product', 'Productos'], ['service', 'Servicios']], '')}<label class="check"><input type="checkbox" id="low"> Solo stock bajo</label></div><div id="res" style="margin-top:10px"></div></div>`;
-  const load = async () => {
+    <div class="card"><div class="row"><div class="grow">${searchBox('id="q" aria-label="Buscar en inventario" placeholder="Nombre, SKU o código de barras"')}</div>${sel('kind', [['', 'Todos los tipos'], ['part', 'Repuestos'], ['product', 'Productos'], ['service', 'Servicios']], '')}<label class="check"><input type="checkbox" id="low"> Solo stock bajo</label></div><div id="res" class="search-results spaced-results">${skeletonRows()}</div></div>`;
+  const box = $('#res', el);
+  const load = resultLoader(box, () => {
     const qs = new URLSearchParams({ q: $('#q').value, kind: $('[name=kind]', el).value, low: $('#low').checked ? '1' : '' });
-    const rows = await GET('/items?' + qs);
-    $('#res').innerHTML = rows.length ? `<div class="table-wrap"><table><tr><th>Ítem</th><th>Categoría</th><th>Proveedor</th><th class="right">Costo neto</th><th class="right">Precio</th><th class="right">Stock</th></tr>
+    return GET('/items?' + qs);
+  }, (rows) => {
+    box.innerHTML = rows.length ? `<div class="table-wrap"><table><tr><th>Ítem</th><th>Categoría</th><th>Proveedor</th><th class="right">Costo neto</th><th class="right">Precio</th><th class="right">Stock</th></tr>
       ${rows.map((i) => `<tr class="click" data-href="#/inventory/${i.id}"><td>${esc(i.name)}<div class="small muted mono">${esc(i.sku)}</div></td><td>${esc(i.category)}</td><td>${esc(i.supplier)}</td><td class="right">${money(i.cost)}</td><td class="right">${money(i.price)}</td>
       <td class="right">${i.kind === 'service' ? '—' : `<span class="pill ${i.stock <= i.min_stock ? 'bad' : 'ok'}">${i.stock}</span>`}</td></tr>`).join('')}</table></div>` : '<div class="empty">Sin ítems.</div>';
     bindRows(el);
-  };
-  let t; $('#q').oninput = () => { clearTimeout(t); t = setTimeout(load, 150); };
-  $('[name=kind]', el).onchange = load; $('#low').onchange = load;
+  });
+  $('#q').oninput = () => load(160);
+  $('[name=kind]', el).onchange = $('#low').onchange = () => load();
   if ($('#new')) {
     $('#new').onclick = () => editItem(null, (i) => (location.hash = '#/inventory/' + i.id));
     $('#imp').onclick = importItems(load);
@@ -510,16 +1090,90 @@ async function pageInventory(el) {
   }
   load();
 }
-function editItem(i, done) {
-  const m = modal(`<h2>${i ? 'Editar ítem' : 'Nuevo ítem'}</h2><form id="itf"><div class="grid g2">
-    ${field('Nombre', inp('name', i?.name, 'required autofocus'))}${field('Tipo', sel('kind', Object.entries(LABELS.kind).filter(([kind]) => kind !== 'labor'), i?.kind || 'part'))}
+function purchaseFields({ qty = null, supplier = '', date = today(), total = '', net = '' } = {}) {
+  return `<fieldset class="purchase-fields" data-purchase><legend>Respaldo y monto de la compra</legend><div class="grid g2">
+    ${field('Documento de compra', sel('doc_type', Object.entries(EXPENSE_DOCUMENTS).filter(([type]) => type !== 'otro'), 'factura'))}
+    ${qty !== null ? field('Unidades compradas', inp('qty', qty, 'type="number" min="0.000001" step="any" required')) : ''}
+    ${field('Fecha de compra', inp('date', date, 'type="date" required'))}${field('Proveedor o vendedor', inp('supplier_name', supplier))}
+    ${field('Folio del documento', inp('folio'))}${field('Detalle de la compra (opcional)', inp('description', '', 'placeholder="Ej. pantalla recuperada de un equipo usado"'))}</div>
+    <div class="grid g2" data-taxable-purchase>${field('Neto de la compra (CLP)', inp('net', net, 'type="number" min="1" required'))}${field('IVA del documento (opcional)', inp('iva', '', 'type="number" min="0"'))}</div>
+    <div data-untaxed-purchase hidden>${field('Total pagado (CLP)', inp('total', total, 'type="number" min="1" required'))}</div>
+    <p class="muted small" data-purchase-total></p>
+    <div class="purchase-flags"><label class="check" data-credit><input type="checkbox" name="iva_credit"> Usar IVA crédito del documento</label>
+    <label class="check" data-deductible><input type="checkbox" name="deductible" checked> Considerar costo deducible en la estimación</label></div>
+    <p class="muted small" data-undocumented hidden>Quedará como salida de dinero y costo operativo, sin IVA crédito ni deducción en la estimación.</p></fieldset>`;
+}
+function bindPurchase(root) {
+  const section = $('[data-purchase]', root);
+  const named = (name) => $(`[name="${name}"]`, section);
+  const enable = (selector, visible) => {
+    const group = $(selector, section);
+    group.hidden = !visible;
+    $$('input', group).forEach((input) => { input.disabled = !visible; });
+  };
+  const amounts = () => {
+    const taxed = named('doc_type').value === 'factura';
+    const net = numberValue(named('net')) || 0;
+    const iva = numberValue(named('iva')) ?? ivaFromNet(net);
+    $('[data-purchase-total]', section).textContent = taxed ? `IVA ${money(iva)} · Total ${money(net + iva)}` : '';
+  };
+  const toggle = () => {
+    const doc = named('doc_type').value;
+    const taxed = doc === 'factura';
+    enable('[data-taxable-purchase]', taxed);
+    enable('[data-untaxed-purchase]', !taxed);
+    enable('[data-credit]', taxed);
+    enable('[data-deductible]', doc !== 'sin_documento');
+    named('folio').required = ['factura', 'factura_exenta', 'factura_compra_sin_iva'].includes(doc);
+    $('[data-undocumented]', section).hidden = doc !== 'sin_documento';
+    amounts();
+  };
+  named('doc_type').onchange = toggle;
+  named('net').oninput = named('iva').oninput = amounts;
+  toggle();
+  return () => {
+    const data = form(section);
+    data.deductible = data.doc_type !== 'sin_documento' && data.deductible;
+    data.iva_credit = data.doc_type === 'factura' && data.iva_credit;
+    if (data.doc_type === 'factura') delete data.total;
+    else { delete data.net; delete data.iva; }
+    return data;
+  };
+}
+
+function editItem(i, done, { ticketId = null, name = '', kind = 'part', qty = 1 } = {}) {
+  const m = modal(`<h2>${i ? 'Editar ítem' : ticketId ? (kind === 'service' ? 'Crear servicio' : 'Crear repuesto') : 'Nuevo ítem'}</h2><form id="itf"><div class="grid g2">
+    ${field('Nombre', inp('name', i?.name ?? name, 'required autofocus'))}${field('Tipo', sel('kind', Object.entries(LABELS.kind).filter(([kind]) => kind !== 'labor'), i?.kind || kind))}
     ${field('SKU (vacío para asignar automáticamente)', inp('sku', i?.sku))}${field('Código de barras', inp('barcode', i?.barcode))}
     ${field('Categoría', inp('category', i?.category))}${field('Proveedor', inp('supplier', i?.supplier ?? defaultSupplier()))}
     ${field('SKU del proveedor', inp('supplier_sku', i?.supplier_sku))}${field('Umbral de stock bajo', inp('min_stock', i?.min_stock ?? 2, 'type="number" step="1"'))}
-    ${field('Costo (neto)', inp('cost', i?.cost ?? '', 'type="number" step="1"'))}${field('Precio (con IVA)', inp('price', i?.price ?? '', 'type="number" step="1"'))}
-    ${i ? '' : field('Stock inicial', inp('stock', 0, 'type="number"'))}<div class="field"><label>&nbsp;</label><label class="check"><input type="checkbox" name="taxable" ${i?.taxable === 0 ? '' : 'checked'}> Afecto a IVA</label></div>
-    </div><button class="btn primary">Guardar</button></form>`);
-  $('#itf', m).onsubmit = act(async (e) => { const f = form(e.target); const r = i ? await PUT('/items/' + i.id, f) : await POST('/items', f); closeModal(); done(r); });
+    <div data-manual-cost>${field('Costo unitario (CLP)', inp('cost', i?.cost ?? '', 'type="number" min="0"'))}</div>${field('Precio de venta (CLP)', inp('price', i?.price ?? '', 'type="number" min="0"'))}
+    ${ticketId ? field('Cantidad para esta orden', inp('use_qty', qty, 'type="number" min="0.000001" step="any" required')) : ''}
+    <label class="check"><input type="checkbox" name="taxable" ${i?.taxable === 0 ? '' : 'checked'}> Venta afecta a IVA</label></div>
+    ${i ? '' : `<div data-stock-entry>${field('Origen del inventario', sel('stock_source', [['opening', 'Stock que ya tengo'], ['purchase', 'Registrar una compra']], 'opening'))}
+      <div data-opening>${field('Stock inicial', inp('stock', ticketId && kind !== 'service' ? qty : 0, 'type="number" min="0" step="any"'))}</div></div>
+      ${purchaseFields({ qty: ticketId ? qty : 1, supplier: defaultSupplier() })}`}
+    <button class="btn primary">${ticketId ? 'Crear y agregar a la orden' : 'Guardar ítem'}</button></form>`, { wide: !i });
+  const entry = $('#itf', m);
+  const purchase = i ? null : bindPurchase(entry);
+  const sync = () => {
+    const stock = entry.elements.kind.value !== 'service';
+    const buying = stock && entry.elements.stock_source.value === 'purchase';
+    const p = $('[data-purchase]', entry);
+    p.hidden = p.disabled = !buying;
+    $('[data-stock-entry]', entry).hidden = !stock;
+    $('[data-opening]', entry).hidden = !stock || buying;
+    $('[data-manual-cost]', entry).hidden = buying;
+  };
+  if (!i) { entry.elements.kind.onchange = entry.elements.stock_source.onchange = sync; sync(); }
+  entry.onsubmit = act(async (e) => {
+    const data = form(e.target);
+    if (i) { const updated = await PUT('/items/' + i.id, data); closeModal(); await done(updated); return; }
+    const stockPurchase = data.kind !== 'service' && data.stock_source === 'purchase' ? purchase() : null;
+    if (data.kind === 'service') data.stock = 0;
+    const result = await POST(ticketId ? `/tickets/${ticketId}/new-item` : '/items/with-stock', { item: data, purchase: stockPurchase });
+    closeModal(); await done(result);
+  });
 }
 const importItems = (reload) => () => {
   const m = modal(`<h2>Importar ítems desde CSV</h2><p class="small muted">Usa una fila de encabezado con estas columnas: name, sku, category, kind, cost, price, stock, min_stock, supplier, supplier_sku, barcode</p><input type="file" id="file" accept=".csv,text/csv"><div id="prev" class="small muted" style="margin:8px 0"></div><button class="btn primary" id="go" disabled>Importar</button>`);
@@ -553,15 +1207,21 @@ async function stockCount() {
 }
 async function pageItem(el, id) {
   const i = await GET('/items/' + id);
+  if (!el.isConnected) return;
   const net = netPrice(i.price, i.taxable, Number(S.tax_rate) || 0);
-  el.innerHTML = pageTop(esc(i.name), `${i.supplier_url ? `<a class="btn" target="_blank" rel="noopener noreferrer" href="${esc(i.supplier_url)}">${supplierLinkLabel()}</a>` : ''}${isRole('manager') ? `<button class="btn" id="adj">Ajustar stock</button><button class="btn" id="ser">Agregar números de serie</button><button class="btn" id="edit">Editar</button><button class="btn danger" id="del">Archivar</button>` : ''}`) + `
+  el.innerHTML = pageTop(esc(i.name), `${i.supplier_url ? `<a class="btn" target="_blank" rel="noopener noreferrer" href="${esc(i.supplier_url)}">${supplierLinkLabel()}</a>` : ''}${isRole('manager') ? `${i.kind !== 'service' && i.active ? '<button class="btn primary" id="buy">Registrar compra</button>' : ''}<button class="btn" id="adj">Ajustar stock</button><button class="btn" id="ser">Agregar números de serie</button><button class="btn" id="edit">Editar</button><button class="btn danger" id="del">Archivar</button>` : ''}`) + `
   <div class="grid g4"><div class="card stat"><div class="n">${i.kind === 'service' ? '—' : i.stock}</div><div class="l">En stock (alerta con ${i.min_stock} o menos)</div></div>
-    <div class="card stat"><div class="n">${money(i.price)}</div><div class="l">Precio (con IVA)</div></div><div class="card stat"><div class="n">${money(i.cost)}</div><div class="l">Costo (neto)</div></div>
+    <div class="card stat"><div class="n">${money(i.price)}</div><div class="l">Precio de venta</div></div><div class="card stat"><div class="n">${money(i.cost)}</div><div class="l">Costo unitario</div></div>
     <div class="card stat"><div class="n">${net ? Math.round(((net - i.cost) / net) * 100) : 0}%</div><div class="l">Margen</div></div></div>
   <div class="grid g2" style="margin-top:14px"><div class="card"><h2>Historial de stock</h2>${i.moves.length ? `<table>${i.moves.map((m) => `<tr><td>${dt(m.created_at)}</td><td>${esc(label('stockReason', m.reason))} <span class="muted mono">${esc(m.ref)}</span></td><td class="right"><b>${m.qty > 0 ? '+' : ''}${esc(m.qty)}</b></td></tr>`).join('')}</table>` : '<div class="muted">Sin movimientos.</div>'}</div>
   <div class="card"><h2>Detalles</h2><table><tr><td class="muted">SKU</td><td class="mono">${esc(i.sku)}</td></tr><tr><td class="muted">Código de barras</td><td class="mono">${esc(i.barcode)}</td></tr><tr><td class="muted">Categoría</td><td>${esc(i.category)}</td></tr><tr><td class="muted">Proveedor</td><td>${esc(i.supplier)} <span class="mono">${esc(i.supplier_sku)}</span></td></tr><tr><td class="muted">Afecto a IVA</td><td>${i.taxable ? 'Sí' : 'No'}</td></tr></table>
     ${i.serials.length ? `<h3 style="margin-top:12px">Números de serie o IMEI</h3>${i.serials.map((s) => `<span class="pill mono">${esc(s.serial)}</span>`).join(' ')}` : ''}</div></div>`;
   if (!$('#edit')) return;
+  if ($('#buy')) $('#buy').onclick = () => {
+    const m = modal(`<h2>Registrar compra</h2><p class="muted">${esc(i.name)}</p><form>${purchaseFields({ qty: 1, supplier: i.supplier })}<button class="btn primary">Registrar compra e ingresar stock</button></form>`);
+    const purchase = bindPurchase(m);
+    $('form', m).onsubmit = act(async () => { await POST(`/items/${id}/purchase`, purchase()); closeModal(); toast('Compra y stock registrados'); await pageItem(el, id); });
+  };
   $('#edit').onclick = () => editItem(i, () => pageItem(el, id));
   $('#del').onclick = act(async () => { if (!confirm('¿Archivar este ítem?')) return; await DEL('/items/' + id); location.hash = '#/inventory'; });
   $('#adj').onclick = () => {
@@ -576,22 +1236,132 @@ async function pageItem(el, id) {
 
 // ------------------------------------------------------------------ repair price list
 async function pagePrices(el) {
-  const rows = await GET('/prices');
-  el.innerHTML = pageTop('Lista de precios', isRole('manager') ? '<button class="btn primary" id="new">+ Agregar precio</button>' : '') + `
-    <div class="card"><p class="muted small" style="margin-top:0">Usa esta lista para cotizar al recepcionar un equipo. Los asistentes conectados por MCP también pueden consultarla.</p><input id="q" placeholder="Filtrar…"><div id="res" style="margin-top:10px"></div></div>`;
-  const draw = () => {
-    const q = $('#q').value.toLowerCase();
-    const list = rows.filter((p) => `${p.brand} ${p.model} ${p.repair}`.toLowerCase().includes(q));
-    $('#res').innerHTML = list.length ? `<table><tr><th>Equipo</th><th>Reparación</th><th>Repuesto asociado</th><th class="right">Precio</th><th></th></tr>${list.map((p) => `<tr><td>${esc(p.brand)} ${esc(p.model)}</td><td>${esc(p.repair)}</td><td>${esc(p.part_name || '')}${p.part_name ? ` <span class="pill ${p.part_stock > 0 ? 'ok' : 'bad'}">${p.part_stock}</span>` : ''}</td><td class="right">${money(p.price)}</td><td class="right">${isRole('manager') ? `<button class="btn sm" data-e="${p.id}">Editar</button> <button class="btn sm danger" data-d="${p.id}">✕</button>` : ''}</td></tr>`).join('')}</table>` : '<div class="empty">Aún no hay precios.</div>';
-    $$('[data-e]', el).forEach((b) => (b.onclick = () => editPrice(rows.find((p) => p.id == b.dataset.e))));
-    $$('[data-d]', el).forEach((b) => (b.onclick = act(async () => { await DEL('/prices/' + b.dataset.d); pagePrices(el); })));
+  let rows = await GET('/prices');
+  if (!el.isConnected) return;
+  const manage = isRole('manager');
+  el.innerHTML = pageTop('Lista de precios', `
+    ${manage ? '<button class="btn primary" id="new">Agregar precio</button>' : ''}
+    <a class="btn" href="/cotizar" target="_blank" rel="noopener">Ver cotizador</a>`) + `
+    <section class="card price-toolbar">
+      ${field('Buscar precios', inp('price_query', '', 'type="search" placeholder="Ej. iPhone 13 pantalla OLED"'))}
+      <div class="row"><button class="btn" type="button" id="copy-quote">Copiar enlace del cotizador</button>
+      ${manage ? '<button class="btn" type="button" id="sample-prices">Cargar precios de referencia</button>' : ''}</div>
+    </section><div class="price-groups" id="res"></div>`;
+  const result = $('#res', el);
+  const search = $('[name="price_query"]', el);
+  const groupKey = (p) => JSON.stringify([p.brand, p.model, p.repair].map((name) => name.trim().toLocaleLowerCase('es-CL')));
+  const fold = (value) => value.toLocaleLowerCase('es-CL').normalize('NFD').replace(/\p{M}/gu, '');
+  const byId = (id) => rows.find((p) => p.id === Number(id));
+  function draw(openKey) {
+    const open = new Set($$('details[open]', result).map((node) => node.dataset.group));
+    if (openKey) open.add(openKey);
+    const words = fold(search.value).trim().split(/\s+/).filter(Boolean);
+    const groups = new Map();
+    for (const p of rows) {
+      const name = fold([p.brand, p.model, p.repair, p.variant].join(' '));
+      if (!words.every((word) => name.includes(word))) continue;
+      const key = groupKey(p);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(p);
+    }
+    result.innerHTML = groups.size ? [...groups].map(([key, variants]) => {
+      const first = variants[0];
+      return `<details class="card price-group" data-group="${esc(key)}" ${words.length || open.has(key) ? 'open' : ''}>
+        <summary><span><strong>${esc(first.repair)}</strong><small>${esc(first.brand)} ${esc(first.model)}</small></span>
+          <span class="small muted">${variants.length === 1 ? '1 precio' : `${variants.length} precios`} ${icon('right')}</span></summary>
+        <div class="price-variants">${variants.map((p) => `<div class="price-variant">
+          <div class="price-variant-name"><strong>${esc(p.variant || 'Precio base')}</strong>
+            <span class="pill ${p.published ? 'ok' : ''}">${p.published ? 'En el cotizador' : 'Solo taller'}</span>
+            ${p.part_name ? `<small>${esc(p.part_name)} · ${esc(p.part_stock)} en stock</small>` : ''}</div>
+          <b class="price-amount">${money(p.price)}</b>
+          ${manage ? `<div class="row"><button class="btn sm" data-edit="${p.id}">Editar</button>
+            ${p.published ? `<button class="btn sm" data-hide="${p.id}">Despublicar</button>` : ''}
+            <button class="btn sm danger" data-delete="${p.id}">Eliminar</button></div>` : ''}</div>`).join('')}
+          ${manage ? `<button class="btn" data-add-variant="${first.id}">${icon('plus')}Agregar variante</button>` : ''}</div></details>`;
+    }).join('') : `<p class="card empty">${words.length ? 'No encontramos precios para esa búsqueda.' : 'Aún no hay precios.'}</p>`;
+    for (const button of $$('button', result)) button.onclick = act(() => changePrice(button.dataset));
+  }
+  async function reload(p) {
+    rows = await GET('/prices');
+    if (el.isConnected) draw(p && groupKey(p));
+  }
+  const editPrice = async (p, group = p) => {
+    const [items, catalog] = await Promise.all([GET('/items?kind=part'), GET('/ticket-options')]);
+    if (!el.isConnected) return;
+    const knownPhone = group && catalog.models.some((model) => model.brand === group.brand && model.name === group.model && model.device_type === 'Phone');
+    const deviceType = p?.device_type ?? (group && !knownPhone ? group.device_type : 'Phone');
+    const parts = items.map((item) => [item.id, item.name]);
+    if (p?.item_id && !items.some((item) => item.id === p.item_id)) parts.unshift([p.item_id, p.part_name]);
+    const m = modal(`<h2>${p ? 'Editar precio' : group ? 'Agregar variante' : 'Agregar precio de reparación'}</h2>
+      <form><div class="grid g2">
+        ${field('Tipo de equipo', sel('device_type', [['Phone', 'Celular'], ['', 'Otro tipo de equipo']], deviceType))}
+        ${catalogField('brand', { required: true })}${catalogField('model', { required: true })}${catalogField('repair', { required: true })}
+        ${field('Tipo de repuesto', inp('variant', p?.variant, `maxlength="100" placeholder="Ej. OLED alternativo" list="price-variant-options" ${group && !p ? 'required autofocus' : ''}`))}
+        <datalist id="price-variant-options">${['Original', 'Original reacondicionado', 'OLED alternativo', 'Incell alternativo', 'LCD alternativo', 'Alternativa compatible'].map((v) => `<option value="${esc(v)}"></option>`).join('')}</datalist>
+        ${field('Precio final (CLP)', inp('price', p?.price, 'type="number" min="0" required'))}
+        ${field('Tiempo estimado (minutos)', inp('minutes', p?.minutes ?? 60, 'type="number" min="0" step="1"'))}
+        ${field('Garantía (días)', inp('warranty_days', p?.warranty_days ?? S.default_warranty_days, 'type="number" min="0" step="1"'))}
+      </div>
+      ${field('Repuesto asociado (opcional)', sel('item_id', [['', 'Sin repuesto'], ...parts], p?.item_id || ''))}
+      <div class="price-publish"><label class="check"><input type="checkbox" name="published" ${p?.published ? 'checked' : ''}> Publicar en el cotizador</label>
+      <p class="muted small">El cliente verá el tipo de repuesto y el precio de la reparación.</p></div>
+      <button class="btn primary">Guardar precio</button></form>`);
+    const f = $('form', m);
+    const choices = bindTicketCatalog(f, catalog, { brand: group?.brand, model: group?.model, repair: group?.repair });
+    function publication() {
+      const phone = f.elements.device_type.value === 'Phone';
+      const visible = f.elements.published;
+      $('.price-publish', f).hidden = visible.disabled = !phone;
+      if (!phone) visible.checked = false;
+      f.elements.variant.required = visible.checked || Boolean(group && !p);
+    }
+    f.elements.device_type.onchange = () => { choices.refreshModel(); publication(); };
+    f.elements.published.onchange = publication;
+    publication();
+    f.onsubmit = act(async (e) => {
+      const data = { ...form(e.target), brand: choices.current('brand'), model: choices.current('model'), repair: choices.current('repair') };
+      const saved = p ? await PUT('/prices/' + p.id, data) : await POST('/prices', data);
+      closeModal();
+      await reload(saved);
+      toast(saved.published ? 'Precio guardado y publicado' : 'Precio guardado');
+    });
   };
-  const editPrice = async (p) => {
-    const items = (await GET('/items?kind=part'));
-    const m = modal(`<h2>${p ? 'Editar precio de reparación' : 'Agregar precio de reparación'}</h2><form id="pf"><div class="grid g2">${field('Marca', inp('brand', p?.brand, 'required autofocus'))}${field('Modelo', inp('model', p?.model, 'required'))}${field('Reparación', inp('repair', p?.repair, 'required placeholder="Cambio de pantalla"'))}${field('Precio', inp('price', p?.price, 'type="number" step="1" required'))}${field('Minutos', inp('minutes', p?.minutes ?? 60, 'type="number"'))}${field('Garantía (días)', inp('warranty_days', p?.warranty_days ?? S.default_warranty_days, 'type="number"'))}</div>${field('Repuesto asociado (se reserva al recepcionar el equipo)', sel('item_id', [['', '— Sin repuesto —'], ...items.map((i) => [i.id, i.name])], p?.item_id || ''))}<button class="btn primary">Guardar</button></form>`);
-    $('#pf', m).onsubmit = act(async (e) => { const f = form(e.target); p ? await PUT('/prices/' + p.id, f) : await POST('/prices', f); closeModal(); pagePrices(el); });
-  };
-  $('#q').oninput = draw; if ($('#new')) $('#new').onclick = () => editPrice(null); draw();
+  async function changePrice({ edit, addVariant, hide, delete: remove }) {
+    if (edit) return editPrice(byId(edit));
+    if (addVariant) return editPrice(null, byId(addVariant));
+    if (hide) {
+      await PUT('/prices/' + hide, { published: false });
+      await reload(byId(hide));
+      toast('Precio despublicado');
+    }
+    if (remove && confirm('¿Eliminar este precio de la lista?')) {
+      await DEL('/prices/' + remove);
+      await reload(byId(remove));
+      toast('Precio eliminado');
+    }
+  }
+  search.oninput = () => draw();
+  $('#copy-quote', el).onclick = act(async () => {
+    const url = new URL('/cotizar', S.public_url || location.origin).href;
+    if (navigator.clipboard) {
+      try { await navigator.clipboard.writeText(url); toast('Enlace copiado'); return; } catch {}
+    }
+    const m = modal(`<h2>Enlace del cotizador</h2>${field('Copia este enlace para compartirlo', inp('quote_url', url, 'readonly autofocus'))}`);
+    $('input', m).select();
+  });
+  if (manage) {
+    $('#new', el).onclick = act(() => editPrice(null));
+    $('#sample-prices', el).onclick = () => {
+      const m = modal('<h2>Cargar precios de referencia</h2><p>Se agregarán precios editables de pantallas, baterías, puertos de carga y tapas para celulares. Revisa cada precio antes de publicarlo.</p><form><button class="btn primary">Cargar como borradores</button></form>');
+      $('form', m).onsubmit = act(async () => {
+        const { added } = await POST('/prices/phone-examples');
+        closeModal();
+        await reload();
+        toast(added ? `${added} precios de referencia agregados` : 'Los precios de referencia ya están cargados');
+      });
+    };
+  }
+  draw();
 }
 
 // ------------------------------------------------------------------ point of sale
@@ -607,15 +1377,28 @@ function netPrice(grossPrice, taxable, ratePct) {
 }
 
 async function pagePOS(el) {
-  const cart = []; let customer = null; let discount = 0;
+  const cart = []; let customer = null; let discount = 0; let saving = false;
   const items = await GET('/items');
-  el.innerHTML = pageTop('Punto de venta') + `<div class="pos"><div class="card">
-      <input id="q" placeholder="Escanea un código de barras o busca un ítem…" autofocus><div class="tiles" id="tiles" style="margin-top:10px"></div></div>
-    <div class="card"><h2>Venta</h2>${field('Tipo de documento', sel('doc_type', Object.entries(DOC_TYPES), 'boleta'))}<div id="cust"></div><div class="hr"></div><div id="cart"></div></div></div>`;
+  if (!el.isConnected) return;
+  el.innerHTML = pageTop('Punto de venta') + `<div class="pos-workspace" data-pos-view="catalog">
+    <div class="pos-switch segmented" aria-label="Vista del punto de venta"><button type="button" data-pos-tab="catalog" aria-pressed="true">Productos</button><button type="button" data-pos-tab="cart" aria-pressed="false">Carro <span id="pos-count">0</span></button></div>
+    <div class="pos"><section class="card pos-catalog"><h2>Productos y servicios</h2>
+      ${searchBox('id="q" aria-label="Buscar o escanear un ítem" placeholder="Buscar o escanear un código" autocomplete="off"')}<div class="tiles" id="tiles"></div></section>
+      <section class="card pos-cart"><h2>Tu venta</h2>${field('Tipo de documento', sel('doc_type', Object.entries(DOC_TYPES), 'boleta'))}<div id="cust"></div><div id="cart"></div></section>
+    </div><button class="btn primary pos-jump" type="button" id="pos-jump" data-pos-tab="cart" hidden>${icon('cart')}<span>Ver carro</span><strong></strong></button></div>`;
+  const workspace = $('.pos-workspace', el);
+  $$('[data-pos-tab]', el).forEach((tab) => {
+    tab.onclick = () => {
+      workspace.dataset.posView = tab.dataset.posTab;
+      $$('.pos-switch button', workspace).forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.posTab === tab.dataset.posTab)));
+      window.scrollTo(0, 0);
+      if (tab.id === 'pos-jump') $('.pos-switch [data-pos-tab="cart"]', workspace).focus();
+    };
+  });
   const tiles = () => {
     const q = $('#q').value.toLowerCase();
     const list = items.filter((i) => !q || `${i.name} ${i.sku} ${i.barcode} ${i.category}`.toLowerCase().includes(q)).slice(0, 60);
-    $('#tiles').innerHTML = list.map((i) => `<button class="tile" data-id="${i.id}"><b>${esc(i.name)}</b><span class="muted small">${money(i.price)}${i.kind !== 'service' ? ` · ${i.stock} disponibles` : ''}</span></button>`).join('') || '<div class="muted">Sin resultados</div>';
+    $('#tiles').innerHTML = list.map((i) => `<button class="tile" data-id="${i.id}"><span class="tile-icon">${icon(i.kind === 'service' ? 'work' : 'box')}</span><b>${esc(i.name)}</b><span class="tile-foot"><strong>${money(i.price)}</strong>${i.kind !== 'service' ? `<small>${i.stock} disp.</small>` : ''}<span aria-hidden="true">${icon('plus')}</span></span></button>`).join('') || '<div class="muted empty">Sin resultados</div>';
     $$('.tile', el).forEach((b) => (b.onclick = () => add(items.find((i) => i.id == b.dataset.id))));
   };
   const add = (i) => { const l = cart.find((x) => x.item_id === i.id); l ? l.qty++ : cart.push({ item_id: i.id, description: i.name, qty: 1, unit_price: i.price, taxable: i.taxable }); draw(); };
@@ -629,56 +1412,129 @@ async function pagePOS(el) {
   };
   const drawTotals = () => {
     const t = totals();
+    $('#pos-count', el).textContent = cart.reduce((sum, line) => sum + line.qty, 0);
+    const jump = $('#pos-jump', el);
+    jump.hidden = !cart.length;
+    $('strong', jump).textContent = money(t.total);
     const box = $('#tot'); if (!box) return;
     box.innerHTML = `<tr><td>Subtotal</td><td class="right">${money(t.sub)}</td></tr><tr><td>Descuento</td><td class="right">−${money(t.disc)}</td></tr><tr><td>IVA incluido (${esc(S.tax_rate)}%)</td><td class="right">${money(t.tax)}</td></tr><tr class="grand"><td>Total</td><td class="right">${money(t.total)}</td></tr>`;
   };
   // Inputs update the cart and totals on every keystroke without rebuilding the buttons,
-  // so a click on Cash/Card right after typing is never lost.
+  // so a click on checkout right after typing is never lost.
   const draw = () => {
-    $('#cart').innerHTML = cart.length ? `<table>${cart.map((l, i) => `<tr><td>${esc(l.description)}</td><td style="width:70px"><input type="number" min="1" step="1" value="${esc(l.qty)}" data-q="${i}" aria-label="Cantidad"></td><td style="width:96px"><input type="number" min="0" step="1" value="${esc(l.unit_price)}" data-p="${i}" aria-label="Precio"></td><td><button class="btn sm danger" data-x="${i}" aria-label="Quitar">✕</button></td></tr>`).join('')}</table>
-      <div class="row" style="margin-top:8px"><label for="disc" style="margin:0">Descuento</label><input type="number" min="0" step="1" id="disc" value="${discount || ''}" style="width:110px"></div>
-      <table class="totals" id="tot" style="margin-top:8px"></table>
-      <div class="row" style="margin-top:10px">${['cash', 'card', 'transfer'].map((mth) => `<button class="btn primary" data-pay="${mth}">${label('pay', mth)}</button>`).join('')}<button class="btn" data-pay="">Guardar impaga</button><button class="btn danger" id="clear">Limpiar</button></div>`
-      : '<div class="muted">El carro está vacío. Selecciona un ítem o escanea su código de barras.</div>';
+    $('#cart').innerHTML = cart.length ? `<div class="cart-lines">${cart.map((l, i) => `<div class="cart-line"><strong>${esc(l.description)}</strong><button class="btn icon-btn danger" data-x="${i}" aria-label="Quitar ${esc(l.description)}">${icon('close')}</button><label>Cantidad<input type="number" min="1" step="1" inputmode="numeric" value="${esc(l.qty)}" data-q="${i}"></label>${field('Precio unitario (CLP)', peso('unit_price', l.unit_price, `min="0" data-p="${i}"`))}</div>`).join('')}</div>
+      ${field('Descuento (CLP)', peso('discount', discount || '', 'min="0" id="disc" placeholder="0"'))}
+      <table class="totals" id="tot"></table>
+      <div class="cart-actions"><button class="btn primary" id="checkout">Cobrar</button><button class="btn" id="save-unpaid">Guardar impaga</button><button class="btn danger" id="clear">Limpiar carro</button></div>`
+      : `<div class="cart-empty">${icon('cart')}<p>El carro está vacío</p><span>Agrega un producto o escanea su código.</span></div>`;
     drawTotals();
     $$('[data-q]', el).forEach((x) => (x.oninput = () => { cart[x.dataset.q].qty = Math.max(0, Number(x.value) || 0); drawTotals(); }));
-    $$('[data-p]', el).forEach((x) => (x.oninput = () => { cart[x.dataset.p].unit_price = Math.max(0, Number(x.value) || 0); drawTotals(); }));
+    $$('[data-p]', el).forEach((x) => (x.oninput = () => { cart[x.dataset.p].unit_price = Math.max(0, numberValue(x) || 0); drawTotals(); }));
     $$('[data-x]', el).forEach((x) => (x.onclick = () => { cart.splice(Number(x.dataset.x), 1); draw(); }));
-    if ($('#disc')) $('#disc').oninput = (e) => { discount = Math.max(0, Number(e.target.value) || 0); drawTotals(); };
+    if ($('#disc')) $('#disc').oninput = (e) => { discount = Math.max(0, numberValue(e.target) || 0); drawTotals(); };
     if ($('#clear')) $('#clear').onclick = () => { cart.length = 0; discount = 0; draw(); };
-    $$('[data-pay]', el).forEach((b) => (b.onclick = act(async () => {
-      const lines = cart.filter((l) => l.qty > 0);
-      if (!lines.length) throw new Error('El carro está vacío');
-      const method = b.dataset.pay; let reference = '';
-      const total = totals().total;
-      if (method === 'cash') { const given = prompt(`Total ${money(total)} — ¿efectivo recibido?`, String(total)); if (given === null) return; if (Number(given) < total) throw new Error('El efectivo recibido es menor que el total. Usa «Guardar impaga» y registra un pago parcial en la venta.'); const ch = Number(given) - total; if (ch > 0.004) alert(`Vuelto: ${money(ch)}`); }
-      if (method === 'card') { const ref = prompt('Referencia / últimos 4 dígitos (opcional)'); if (ref === null) return; reference = ref; }
-      const inv = await POST('/invoices', { customer_id: customer?.id || null, doc_type: $('[name=doc_type]', el).value, lines, discount, payments: method ? [{ method, reference }] : [] });
-      toast('Venta ' + inv.number + ' guardada'); location.hash = '#/invoices/' + inv.id;
-    })));
+    if ($('#save-unpaid', el)) $('#save-unpaid', el).onclick = act(() => saveSale([]));
+    if ($('#checkout', el)) $('#checkout', el).onclick = checkout;
   };
-  const showCust = (c) => { customer = c; $('#cust').innerHTML = c ? `<div class="row" style="justify-content:space-between"><span><b>${esc(c.first_name)} ${esc(c.last_name)}</b> <span class="muted">${esc(c.phone)}</span></span><button class="btn sm" id="rmc">✕</button></div>` : '<button class="btn sm" id="addc">+ Asociar cliente</button>';
+  async function saveSale(payments) {
+    if (saving || !el.isConnected) return;
+    if (!$$('[data-clp]', el).every((input) => input.reportValidity())) return;
+    const lines = cart.filter((l) => l.qty > 0);
+    if (!lines.length) throw new Error('Agrega al menos un ítem con cantidad mayor a cero');
+    saving = true;
+    try {
+      const inv = await POST('/invoices', { customer_id: customer?.id || null, doc_type: $('[name=doc_type]', el).value, lines, discount, payments });
+      if (el.isConnected) { closeModal(); location.hash = '#/invoices/' + inv.id; }
+      toast('Venta ' + inv.number + ' guardada');
+    } finally { saving = false; }
+  }
+  function checkout() {
+    if (saving) return;
+    if (!$$('[data-clp]', el).every((input) => input.reportValidity())) return;
+    const total = totals().total;
+    const m = modal(`<h2>Cobrar venta</h2><div class="checkout-total"><span>Total a cobrar</span><strong>${money(total)}</strong></div><form id="checkout-form">
+      ${field('Medio de pago', sel('method', PAY_METHODS.filter(([value]) => ['cash', 'card', 'transfer'].includes(value)), 'cash'))}
+      <div id="cash-payment">${field('Efectivo recibido (CLP)', inp('received', total, `type="number" inputmode="numeric" min="${total}" step="1" required`))}<p class="checkout-change" id="change" role="status"></p></div>
+      <div id="card-payment" hidden>${field('Referencia (opcional)', inp('reference', '', 'placeholder="Ej. últimos 4 dígitos"'))}</div>
+      <button class="btn primary checkout-submit">Confirmar pago</button></form>`);
+    const f = $('#checkout-form', m);
+    const toggle = () => {
+      const cash = f.elements.method.value === 'cash';
+      const card = f.elements.method.value === 'card';
+      $('#cash-payment', m).hidden = f.elements.received.disabled = !cash;
+      $('#card-payment', m).hidden = f.elements.reference.disabled = !card;
+      if (cash) $('#change', m).textContent = `Vuelto: ${money(Math.max(0, (numberValue(f.elements.received) ?? 0) - total))}`;
+    };
+    f.elements.method.onchange = f.elements.received.oninput = toggle;
+    f.onsubmit = act(async () => {
+      const method = f.elements.method.value;
+      await saveSale([{ method, reference: method === 'card' ? f.elements.reference.value : '' }]);
+    });
+    toggle();
+  }
+  const showCust = (c) => { customer = c; $('#cust').innerHTML = c ? `<div class="customer-selected"><span class="ticket-icon">${icon('users')}</span><span><b>${esc(c.first_name)} ${esc(c.last_name)}</b><small class="muted">${esc(c.phone)}</small></span><button class="btn icon-btn" id="rmc" aria-label="Quitar cliente">${icon('close')}</button></div>` : `<button class="btn sm" id="addc">${icon('plus')}Asociar cliente</button>`;
     if ($('#rmc')) $('#rmc').onclick = () => showCust(null);
     if ($('#addc')) $('#addc').onclick = () => { const m = modal('<h2>Cliente</h2><div id="pk"></div>'); customerPicker($('#pk', m), (c2) => { closeModal(); showCust(c2); }); };
   };
-  $('#q').oninput = tiles;
-  $('#q').onkeydown = (e) => { if (e.key === 'Enter') { const code = e.target.value.trim(); const hit = items.find((i) => i.barcode === code || i.sku === code); if (hit) { add(hit); e.target.value = ''; tiles(); } } };
+  const search = $('#q', el);
+  search.oninput = tiles;
+  search.onkeydown = (e) => { if (e.key === 'Enter') { const code = e.target.value.trim(); const hit = code && items.find((i) => i.barcode === code || i.sku === code); if (hit) { add(hit); e.target.value = ''; tiles(); } } };
   showCust(null); tiles(); draw();
+  if (!mobileNav.matches) search.focus({ preventScroll: true });
 }
 
 // ------------------------------------------------------------------ invoices
-async function pageInvoices(el) {
-  el.innerHTML = pageTop('Ventas', '<a class="btn primary" href="#/pos">Nueva venta</a>') + `<div class="card"><div class="row"><input class="grow" id="q" placeholder="Busca por número, folio o cliente…">${sel('status', [['', 'Todas'], ...Object.entries(LABELS.inv)], '')}<input type="date" id="from"><input type="date" id="to"></div><div id="res" style="margin-top:10px"></div></div>`;
-  const load = async () => {
-    const qs = new URLSearchParams({ q: $('#q').value, status: $('[name=status]', el).value, from: $('#from').value, to: $('#to').value });
-    const rows = await GET('/invoices?' + qs);
-    $('#res').innerHTML = rows.length ? `<div class="table-wrap"><table><tr><th>Venta</th><th>Tipo / Folio SII</th><th>Cliente</th><th>Fecha</th><th>Estado</th><th class="right">Total</th><th class="right">Saldo pendiente</th></tr>${rows.map((i) => `<tr class="click" data-href="#/invoices/${i.id}"><td class="mono">${esc(i.number)}</td><td>${esc(DOC_TYPES[i.doc_type])}${i.folio ? ` · ${esc(i.folio)}` : ''}</td><td>${esc(i.customer_name || 'Cliente ocasional')}</td><td>${dt(i.created_at)}</td><td>${statusPill(i.status, 'inv')}</td><td class="right">${money(i.total)}</td><td class="right">${i.status === 'void' ? '—' : money(i.total - i.paid)}</td></tr>`).join('')}</table></div>` : '<div class="empty">Sin ventas.</div>';
-    bindRows(el);
+function settlementModal({ create = false, total, deposit_total = 0, balance, excess = 0, initial = 'full' }, onSave) {
+  const options = [...(create ? [['later', 'Dejar saldo']] : []), ...(balance > 1 ? [['partial', 'Abono']] : []), ['full', 'Pagar saldo']];
+  let selected = balance ? initial : 'later';
+  const m = modal(`<h2>${create ? 'Crear venta de la orden' : 'Registrar pago'}</h2>
+    <dl class="settlement-summary"><div><dt>Total de la venta</dt><dd>${money(total)}</dd></div>
+      <div><dt>Abonos de la orden</dt><dd>${money(deposit_total)}</dd></div><div><dt>Saldo pendiente</dt><dd>${money(balance)}</dd></div></dl>
+    ${excess ? `<p class="balance-note">El excedente de ${money(excess)} se agregará al saldo a favor del cliente.</p>` : ''}
+    <form id="settlement-form">${create ? field('Tipo de documento', sel('doc_type', Object.entries(DOC_TYPES), 'boleta')) : ''}
+    ${balance ? `<div class="segmented settlement-options" aria-label="Cómo registrar el pago">${options.map(([value, label]) => `<button type="button" data-settle="${value}">${label}</button>`).join('')}</div>` : ''}
+    <fieldset id="payment-details"><legend>Datos del pago</legend><div id="partial-details">${field('Monto del abono (CLP)', inp('amount', '', `type="number" min="1" max="${balance - 1}" required`))}</div>
+      ${field('Medio de pago', sel('method', create ? PAY_METHODS : Object.entries(LABELS.pay), 'cash'))}${field('Referencia (opcional)', inp('reference'))}</fieldset>
+    <p class="balance-note" id="balance-after" role="status"></p><button class="btn primary checkout-submit" id="settlement-save"></button></form>`);
+  const f = $('#settlement-form', m);
+  const preview = () => {
+    const amount = selected === 'full' ? balance : selected === 'partial' ? numberValue(f.elements.amount) : 0;
+    $('#balance-after', m).textContent = `Saldo después de esta operación: ${money(Math.max(0, balance - (amount || 0)))}`;
   };
-  let t; $$('input,select', el).forEach((x) => (x.oninput = () => { clearTimeout(t); t = setTimeout(load, 200); })); load();
+  const toggle = () => {
+    const paying = selected !== 'later';
+    const partial = selected === 'partial';
+    $('#payment-details', m).hidden = $('#payment-details', m).disabled = !paying;
+    $('#partial-details', m).hidden = f.elements.amount.disabled = !partial;
+    $$('[data-settle]', m).forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.settle === selected)));
+    $('#settlement-save', m).textContent = create ? (paying ? 'Crear venta y registrar pago' : 'Crear venta') : (partial ? 'Registrar abono' : 'Confirmar pago del saldo');
+    preview();
+  };
+  $$('[data-settle]', m).forEach((b) => b.onclick = () => { selected = b.dataset.settle; toggle(); });
+  f.elements.amount.oninput = preview;
+  f.onsubmit = act(async (e) => {
+    const data = form(e.target);
+    await onSave(data, selected === 'later' ? null : { amount: selected === 'full' ? balance : data.amount, method: data.method, reference: data.reference });
+  });
+  toggle();
+}
+
+async function pageInvoices(el) {
+  el.innerHTML = pageTop('Ventas', `<a class="btn primary" href="#/pos">${icon('plus')}Nueva venta</a>`) + `<div class="card"><div class="row"><div class="grow">${searchBox('id="q" aria-label="Buscar ventas" placeholder="Número, folio o cliente"')}</div>${sel('status', [['', 'Todas'], ...Object.entries(LABELS.inv)], '')}<input type="date" id="from" aria-label="Desde"><input type="date" id="to" aria-label="Hasta"></div><div id="res" class="search-results spaced-results">${skeletonRows()}</div></div>`;
+  const box = $('#res', el);
+  const load = resultLoader(box, () => {
+    const qs = new URLSearchParams({ q: $('#q').value, status: $('[name=status]', el).value, from: $('#from').value, to: $('#to').value });
+    return GET('/invoices?' + qs);
+  }, (rows) => {
+    box.innerHTML = rows.length ? `<div class="table-wrap"><table><tr><th>Venta</th><th>Tipo / Folio SII</th><th>Cliente</th><th>Fecha</th><th>Estado</th><th class="right">Total</th><th class="right">Saldo pendiente</th></tr>${rows.map((i) => `<tr class="click" data-href="#/invoices/${i.id}"><td class="mono">${esc(i.number)}</td><td>${esc(DOC_TYPES[i.doc_type])}${i.folio ? ` · ${esc(i.folio)}` : ''}</td><td>${esc(i.customer_name || 'Cliente ocasional')}</td><td>${dt(i.created_at)}</td><td>${statusPill(i.status, 'inv')}</td><td class="right">${money(i.total)}</td><td class="right">${i.status === 'void' ? '—' : money(i.total - i.paid)}</td></tr>`).join('')}</table></div>` : '<div class="empty">Sin ventas.</div>';
+    bindRows(el);
+  });
+  $$('input,select', el).forEach((x) => (x.oninput = () => load(x.id === 'q' ? 180 : 0)));
+  await load();
 }
 async function pageInvoice(el, id) {
   const i = await GET('/invoices/' + id);
+  if (!el.isConnected) return;
   const factura = i.doc_type === 'factura';
   const typeLabel = DOC_TYPES[i.doc_type];
   const customerName = (factura && i.customer_company) || i.customer_name || 'Cliente ocasional';
@@ -699,10 +1555,12 @@ async function pageInvoice(el, id) {
     <table class="totals" style="width:280px;margin-left:auto;margin-top:8px">${taxRows}
       <tr class="grand"><td>Total</td><td class="right">${money(i.total)}</td></tr>
       ${factura ? '' : `<tr><td colspan="2">IVA incluido en esta compra: ${money(i.tax)}</td></tr>`}
-      <tr><td>Pagado</td><td class="right">${money(i.paid)}</td></tr><tr><td><b>Saldo pendiente</b></td><td class="right"><b>${money(i.balance)}</b></td></tr>${i.overpaid ? `<tr><td colspan="2" class="small">Se agregaron ${money(i.overpaid)} del abono al saldo a favor del cliente.</td></tr>` : ''}</table>
-    ${i.payments.length ? `<p class="small">Pagos: ${i.payments.map((p) => `${esc(label('pay', p.method))} ${money(p.amount)} (${dt(p.created_at)})`).join('; ')}</p>` : ''}
+      ${i.deposit_total ? `<tr><td>Abonos de la orden</td><td class="right">${money(i.deposit_total)}</td></tr>` : ''}
+      <tr><td>${i.deposit_total ? 'Otros pagos recibidos' : 'Pagado'}</td><td class="right">${money(i.paid - i.deposit_total)}</td></tr><tr><td><b>Saldo pendiente</b></td><td class="right"><b>${money(i.balance)}</b></td></tr>${i.overpaid ? `<tr><td colspan="2" class="small">Se agregaron ${money(i.overpaid)} del abono al saldo a favor del cliente.</td></tr>` : ''}</table>
+    ${i.payments.length ? `<p class="small">Pagos: ${i.payments.map((p) => `${p.deposit_id != null ? 'Abono previo · ' : ''}${esc(label('pay', p.method))} ${money(p.amount)} (${dt(p.created_at)})`).join('; ')}</p>` : ''}
     <p class="small">Comprobante interno. El documento tributario electrónico se emite en el SII.</p><p class="small">${esc(S.terms)}</p></div>`;
-  el.innerHTML = pageTop(`Venta <span class="mono">${esc(i.number)}</span> ${statusPill(i.status, 'inv')}`, `<button class="btn" id="printdoc">Imprimir</button>${isRole('manager') ? '<button class="btn" id="folio">Registrar folio SII</button>' : ''}${i.balance > 0 && i.status !== 'void' ? '<button class="btn primary" id="pay">Registrar pago</button>' : ''}${isRole('manager') && i.status !== 'void' ? '<button class="btn danger" id="void">Anular</button>' : ''}`) + `<div class="card">${doc()}</div>`;
+  const canPay = i.balance > 0 && i.status !== 'void';
+  el.innerHTML = pageTop(`Venta <span class="mono">${esc(i.number)}</span> ${statusPill(i.status, 'inv')}`, `<button class="btn" id="printdoc">Imprimir</button>${isRole('manager') ? '<button class="btn" id="folio">Registrar folio SII</button>' : ''}${canPay ? `<button class="btn primary" data-payment="full">Pagar saldo · ${money(i.balance)}</button>${i.balance > 1 ? '<button class="btn" data-payment="partial">Registrar abono</button>' : ''}` : ''}${isRole('manager') && i.status !== 'void' ? '<button class="btn danger" id="void">Anular</button>' : ''}`) + `<div class="card">${doc()}</div>`;
   $('#printdoc').onclick = () => printHTML(doc());
   if ($('#folio')) $('#folio').onclick = () => {
     const m = modal(`<h2>Registrar folio SII</h2><form id="folio-form">${field('Folio SII', inp('folio', i.folio, 'maxlength="20" autofocus'))}<button class="btn primary">Guardar</button></form>`);
@@ -712,15 +1570,16 @@ async function pageInvoice(el, id) {
     });
   };
   if ($('#void')) $('#void').onclick = act(async () => { if (!confirm('¿Anular esta venta? Los ítems vendidos directamente volverán al stock.')) return; await POST(`/invoices/${i.id}/void`); pageInvoice(el, id); });
-  if ($('#pay')) $('#pay').onclick = () => {
-    const m = modal(`<h2>Registrar pago</h2><form id="pf">${field('Monto', inp('amount', i.balance, 'type="number" step="1" required autofocus'))}${field('Medio de pago', sel('method', Object.entries(LABELS.pay), 'cash'))}${field('Referencia', inp('reference'))}<button class="btn primary">Guardar pago</button></form>`);
-    $('#pf', m).onsubmit = act(async (e) => { await POST(`/invoices/${i.id}/payments`, form(e.target)); closeModal(); toast('Pago registrado'); pageInvoice(el, id); });
-  };
+  $$('[data-payment]', el).forEach((button) => button.onclick = () => settlementModal({ ...i, initial: button.dataset.payment }, async (_, payment) => {
+    await POST(`/invoices/${i.id}/payments`, payment);
+    closeModal(); toast('Pago registrado'); await pageInvoice(el, id);
+  }));
 }
 
 // ------------------------------------------------------------------ purchase orders
 async function pagePOs(el) {
   const [pos, reorder] = await Promise.all([GET('/purchase-orders'), GET('/parts-order-list')]);
+  if (!el.isConnected) return;
   const hasSupplierLinks = reorder.some((r) => r.supplier_url);
   el.innerHTML = pageTop('Órdenes de compra', '<button class="btn primary" id="new">+ Nueva orden de compra</button>') + `
   ${reorder.length ? `<div class="card ${hasSupplierLinks ? 'supplier' : ''}" style="margin-bottom:14px"><div class="row" style="justify-content:space-between"><div><h2 style="margin:0">Lista de reposición</h2><div class="small muted">Ítems en el umbral de stock bajo o por debajo: ${reorder.length}.</div></div>
@@ -740,9 +1599,9 @@ async function pagePOs(el) {
       <div class="row"><input class="grow" id="iq" placeholder="Busca repuestos para agregar…"></div><div id="ir"></div><div class="hr"></div><div id="ls"></div>
       <div class="row" style="margin-top:8px"><button class="btn primary" id="save">Crear orden de compra</button></div>`, { wide: true });
     const draw = () => {
-      $('#ls', m).innerHTML = lines.length ? `<table>${lines.map((l, i) => `<tr><td>${esc(l.name)}</td><td style="width:80px"><input type="number" min="1" value="${l.qty}" data-q="${i}"></td><td style="width:100px"><input type="number" step="1" value="${l.unit_cost}" data-c="${i}"></td><td><button class="btn sm danger" data-r="${i}">✕</button></td></tr>`).join('')}</table>` : '<div class="muted small">Aún no hay ítems.</div>';
+      $('#ls', m).innerHTML = lines.length ? `<table>${lines.map((l, i) => `<tr><td>${esc(l.name)}</td><td style="width:80px"><input type="number" min="1" value="${l.qty}" data-q="${i}" aria-label="Cantidad"></td><td style="width:110px">${peso('unit_cost', l.unit_cost, `min="0" data-c="${i}" aria-label="Costo unitario (CLP)"`)}</td><td><button class="btn sm danger" data-r="${i}" aria-label="Quitar">✕</button></td></tr>`).join('')}</table>` : '<div class="muted small">Aún no hay ítems.</div>';
       $$('[data-q]', m).forEach((x) => (x.onchange = () => (lines[x.dataset.q].qty = Number(x.value))));
-      $$('[data-c]', m).forEach((x) => (x.onchange = () => (lines[x.dataset.c].unit_cost = Number(x.value))));
+      $$('[data-c]', m).forEach((x) => (x.oninput = () => (lines[x.dataset.c].unit_cost = numberValue(x) || 0)));
       $$('[data-r]', m).forEach((x) => (x.onclick = () => { lines.splice(x.dataset.r, 1); draw(); }));
     };
     $('#iq', m).oninput = (e) => {
@@ -757,6 +1616,7 @@ async function pagePOs(el) {
 }
 async function pagePO(el, id) {
   const p = await GET('/purchase-orders/' + id);
+  if (!el.isConnected) return;
   el.innerHTML = pageTop(`OC <span class="mono">${esc(p.number)}</span> ${statusPill(p.status, 'po')}`, `${p.status === 'draft' ? '<button class="btn" id="ord">Marcar como pedida</button>' : ''}${['draft', 'ordered', 'partial'].includes(p.status) ? '<button class="btn primary" id="rcv">Recepcionar</button>' : ''}<button class="btn" id="printdoc">Imprimir</button>`) + `
     <div class="card"><div class="muted">Proveedor: <b>${esc(p.supplier)}</b> · Creada el ${d(p.created_at)}</div>
     <table style="margin-top:10px"><tr><th>Ítem</th><th>SKU del proveedor</th><th class="right">Cantidad pedida</th><th class="right">Cantidad recibida</th><th class="right">Costo unitario neto</th><th class="right">Monto</th></tr>${p.lines.map((l) => `<tr><td>${esc(l.name)}</td><td class="mono">${esc(l.supplier_sku)}</td><td class="right">${l.qty}</td><td class="right">${l.received_qty}</td><td class="right">${money(l.unit_cost)}</td><td class="right">${money(l.qty * l.unit_cost)}</td></tr>`).join('')}
@@ -764,29 +1624,20 @@ async function pagePO(el, id) {
   if ($('#ord')) $('#ord').onclick = act(async () => { await POST(`/purchase-orders/${id}/status`, { status: 'ordered' }); pagePO(el, id); });
   if ($('#rcv')) $('#rcv').onclick = () => {
     const m = modal(`<h2>Recepcionar ítems</h2><form id="rf">
-      <table>${p.lines.map((l) => `<tr><td>${esc(l.name)}</td><td class="muted right">${l.received_qty}/${l.qty}</td><td style="width:90px"><input type="number" data-l="${l.id}" value="${l.qty - l.received_qty}" min="0" step="any" aria-label="Cantidad a recepcionar"></td></tr>`).join('')}</table>
-      <div class="hr"></div><label class="check"><input type="checkbox" id="with-invoice"> Registrar factura del proveedor</label>
-      <fieldset id="supplier-invoice" hidden disabled>
-        <legend>Factura del proveedor</legend>
-        <div class="grid g2">
-          <div class="field"><label for="supplier-folio">Folio</label>${inp('folio', '', 'id="supplier-folio" required')}</div>
-          <div class="field"><label for="supplier-date">Fecha</label>${inp('date', today(), 'id="supplier-date" type="date" required')}</div>
-        </div>
-        <div class="field"><label for="supplier-net">Neto</label>${inp('net', '', 'id="supplier-net" type="number" min="1" step="1" required aria-describedby="supplier-iva"')}</div>
-        <p class="small muted" id="supplier-iva" aria-live="polite"></p>
-      </fieldset>
+      <table>${p.lines.map((l) => `<tr><td>${esc(l.name)}</td><td class="muted right">${l.received_qty}/${l.qty}</td><td style="width:90px"><input type="number" data-l="${l.id}" value="${l.qty - l.received_qty}" min="0" max="${l.qty - l.received_qty}" step="any" aria-label="Cantidad a recepcionar de ${esc(l.name)}"></td></tr>`).join('')}</table>
+      <div class="hr"></div><label class="check"><input type="checkbox" id="with-invoice"> Registrar también como compra en Gastos</label>
+      ${purchaseFields({ supplier: p.supplier })}
       <div style="margin-top:10px"><button class="btn primary">Ingresar al stock</button></div></form>`);
-    const invoice = $('#supplier-invoice', m);
+    const invoice = $('[data-purchase]', m);
+    const purchase = bindPurchase(m);
+    invoice.hidden = invoice.disabled = true;
     $('#with-invoice', m).onchange = (e) => { invoice.hidden = invoice.disabled = !e.target.checked; };
-    const showIva = () => { $('#supplier-iva', m).textContent = 'IVA calculado: ' + money(ivaFromNet($('#supplier-net', m).value)); };
-    $('#supplier-net', m).oninput = showIva;
-    showIva();
     $('#rf', m).onsubmit = act(async () => {
       const lines = $$('[data-l]', m).map((x) => ({ line_id: Number(x.dataset.l), qty: Number(x.value) }));
       if (!lines.some((line) => line.qty > 0)) throw new Error('Ingresa una cantidad para recepcionar');
-      const supplier_invoice = invoice.disabled ? undefined : form(invoice);
-      await POST(`/purchase-orders/${id}/receive`, { lines, supplier_invoice });
-      closeModal(); toast(supplier_invoice ? 'Stock y factura registrados' : 'Stock actualizado'); pagePO(el, id);
+      const supplier_purchase = invoice.disabled ? undefined : purchase();
+      await POST(`/purchase-orders/${id}/receive`, { lines, supplier_purchase });
+      closeModal(); toast(supplier_purchase ? 'Stock y compra registrados' : 'Stock actualizado'); await pagePO(el, id);
     });
   };
   $('#printdoc').onclick = () => printHTML(`<div class="doc">${docHead('Orden de compra', p.number, p.created_at)}<p><b>Proveedor:</b> ${esc(p.supplier)}</p><table><tr><th>Ítem</th><th>SKU del proveedor</th><th>Cantidad</th><th>Costo unitario</th></tr>${p.lines.map((l) => `<tr><td>${esc(l.name)}</td><td>${esc(l.supplier_sku)}</td><td>${l.qty}</td><td>${money(l.unit_cost)}</td></tr>`).join('')}</table><p><b>Total ${money(p.total)}</b></p></div>`);
@@ -798,6 +1649,7 @@ async function pageAppointments(el) {
   const from = localDate(start);
   const to = localDate(start, 13);
   const rows = await GET(`/appointments?from=${from}&to=${to}`);
+  if (!el.isConnected) return;
   const days = [...Array(14)].map((_, i) => localDate(start, i));
   el.innerHTML = pageTop('Agenda', '<button class="btn primary" id="new">+ Agendar cita</button>') + `<div class="grid g2">${days.map((day) => { const list = rows.filter((a) => a.starts_at.slice(0, 10) === day); return `<div class="card"><h3>${new Date(day + 'T12:00').toLocaleDateString('es-CL', { weekday: 'long', month: 'short', day: 'numeric' })}</h3>${list.map((a) => `<div class="note row" style="justify-content:space-between;${a.status === 'done' ? 'opacity:.55' : ''}"><div>${a.status === 'done' ? statusPill(a.status, 'appt') + ' ' : ''}<b>${esc(a.starts_at.slice(11, 16))}</b> ${esc(a.title)} ${a.source === 'ai' ? '<span class="pill brand">IA</span>' : ''}<div class="small muted">${esc(a.customer_name || '')} ${esc(a.customer_phone || '')} ${esc(a.notes)}</div></div><div class="row">${a.status === 'done' ? '' : `<button class="btn sm" data-done="${a.id}">Marcar realizada</button>`}<button class="btn sm danger" data-cx="${a.id}">✕</button></div></div>`).join('') || '<div class="muted small">—</div>'}</div>`; }).join('')}</div>`;
   $$('[data-done]', el).forEach((b) => (b.onclick = act(async () => { await PUT('/appointments/' + b.dataset.done, { status: 'done' }); toast('Cita marcada como realizada'); pageAppointments(el); })));
@@ -812,11 +1664,14 @@ async function pageAppointments(el) {
 async function pageReports(el) {
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
   const r = await GET('/reports?' + q);
+  if (!el.isConnected) return;
   const max = Math.max(1, ...r.daily.map((x) => x.revenue));
   el.innerHTML = pageTop('Reportes', `<form class="row" id="rf"><input type="date" name="from" value="${esc(r.from)}"><input type="date" name="to" value="${esc(r.to)}"><button class="btn">Aplicar</button><button type="button" class="btn" id="csv">Exportar CSV</button><a class="btn" href="#/impuestos">Ver impuestos</a></form>`) + `
   <div class="grid g4"><div class="card stat"><div class="n">${money(r.sales.net_revenue)}</div><div class="l">Ventas netas (sin IVA)</div></div><div class="card stat"><div class="n">${money(r.sales.gross_profit)}</div><div class="l">Utilidad bruta</div></div>
     <div class="card stat"><div class="n">${r.tickets_closed}<span class="muted" style="font-size:14px"> / ${r.tickets_created}</span></div><div class="l">OT cerradas / creadas</div></div><div class="card stat"><div class="n">${money(r.inventory_value)}</div><div class="l">Valor del inventario al costo</div></div></div>
   <div class="grid g2" style="margin-top:14px">
+    <div class="card"><h2>Caja registrada</h2>${taxAmounts([['Cobros', r.cash.received], ['Pagos y devoluciones', r.cash.paid], ['Saldo', r.cash.balance]])}</div>
+    <div class="card"><h2>Compras y gastos por respaldo</h2>${taxAmounts([...purchaseSummaryRows(r.purchases), ['IVA crédito registrado', r.purchases.iva]])}<a href="#/gastos">Ver gastos</a></div>
     <div class="card"><h2>Ventas diarias</h2>${r.daily.map((x) => `<div class="row small" style="margin:3px 0"><span style="width:84px">${d(x.day)}</span><div class="grow"><div class="bar" style="width:${(x.revenue / max) * 100}%"></div></div><span style="width:80px" class="right">${money(x.revenue)}</span></div>`).join('') || '<div class="muted">Sin ventas en el período.</div>'}</div>
     <div class="card"><h2>Medios de pago</h2><table>${r.payments_by_method.map((p) => `<tr><td>${esc(label('pay', p.method))}</td><td class="right">${money(p.amount)}</td></tr>`).join('') || '<tr><td class="muted">Sin registros</td></tr>'}</table>
       <h2 style="margin-top:14px">Resumen</h2><table><tr><td>Ventas</td><td class="right">${r.sales.invoices}</td></tr><tr><td>IVA de las ventas</td><td class="right">${money(r.sales.tax)}</td></tr><tr><td>Costo de ventas</td><td class="right">${money(r.sales.cogs)}</td></tr><tr><td>Saldos pendientes</td><td class="right">${money(r.sales.outstanding)}</td></tr></table></div>
@@ -837,11 +1692,15 @@ async function pageReports(el) {
 
 // ------------------------------------------------------------------ settings
 async function pageSettings(el, tab = 'store') {
-  const tabs = [['store', 'Taller'], ['tickets', 'Órdenes de trabajo'], ['users', 'Usuarios'], ['ai', 'IA y API'], ['integrations', 'Webhooks'], ['parts', 'Proveedor'], ['tax', 'Tributario']];
+  const tabs = [['store', 'Taller'], ['tickets', 'Órdenes de trabajo'], ['users', 'Usuarios'], ['security', 'Claves de equipos'], ['ai', 'IA y API'], ['integrations', 'Webhooks'], ['parts', 'Proveedor'], ['privacy', 'Privacidad'], ['tax', 'Tributario']];
   el.innerHTML = pageTop('Configuración') + `<div class="tabs">${tabs.map(([k, l]) => `<a href="#/settings/${k}" class="${k === tab ? 'on' : ''}">${l}</a>`).join('')}</div><div id="tab"></div>`;
   const t = $('#tab');
   if (tab === 'tax') return pageTaxSettings(t);
   const saveForm = (f, fields) => act(async (e) => { const v = form(e.target); const patch = {}; for (const k of fields) patch[k] = v[k]; S = await PUT('/settings', patch); refreshLogo(); toast('Guardado'); });
+  if (tab === 'privacy') {
+    t.innerHTML = `<form class="card" id="privacy-form">${field('Vigencia de enlaces nuevos (días)', inp('tracking_days', S.tracking_days, 'type="number" min="1" max="365" required'))}${field('Aviso público de privacidad', `<textarea name="privacy_notice" rows="10">${esc(S.privacy_notice)}</textarea>`)}<button class="btn primary">Guardar</button> <a href="/privacidad" target="_blank">Ver aviso</a></form>`;
+    $('#privacy-form').onsubmit = act(async (e) => { const data = form(e.target); S = await PUT('/settings', { ...data, tracking_days: Number(data.tracking_days) }); toast('Guardado'); });
+  }
   if (tab === 'store') {
     t.innerHTML = `<form class="card" id="sf"><div class="grid g2">${field('Nombre del taller', inp('store_name', S.store_name))}${field('Razón social', inp('store_legal_name', S.store_legal_name))}${field('RUT', inp('store_rut', formatRut(S.store_rut), 'placeholder="12.345.678-5"'))}${field('Giro', inp('store_giro', S.store_giro))}${field('Teléfono', inp('store_phone', S.store_phone, 'type="tel" placeholder="+56 9 1234 5678"'))}${field('Correo electrónico', inp('store_email', S.store_email))}${field('Dirección', inp('store_address', S.store_address))}${field('Horario', inp('store_hours', S.store_hours))}${field('IVA (%)', inp('tax_rate', S.tax_rate, 'type="number" step="0.001" min="0"'))}${field('Zona horaria (para el panel y los reportes)', inp('timezone', S.timezone, 'list="tzs" placeholder="America/Santiago"') + `<datalist id="tzs">${(Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : []).map((z) => `<option value="${z}">`).join('')}</datalist>`)}${field('URL pública (para enlaces de seguimiento)', inp('public_url', S.public_url, 'placeholder="https://servicio.mitaller.cl"'))}</div>
       ${field('Condiciones (se muestran al firmar y en los comprobantes)', `<textarea name="terms">${esc(S.terms)}</textarea>`)}<button class="btn primary">Guardar</button></form>`;
@@ -861,25 +1720,72 @@ async function pageSettings(el, tab = 'store') {
   }
   if (tab === 'users') {
     const users = await GET('/users');
+    if (!el.isConnected) return;
     t.innerHTML = `<div class="card"><div class="row" style="justify-content:space-between"><h2>Equipo</h2><button class="btn primary" id="nu">+ Agregar usuario</button></div><table><tr><th>Nombre</th><th>Correo electrónico</th><th>Rol</th><th class="right">Comisión</th><th>Estado</th><th></th></tr>${users.map((u) => `<tr><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td>${esc(label('roles', u.role))}</td><td class="right">${u.commission_rate ? u.commission_rate + '%' : '—'}</td><td>${u.active ? '<span class="pill ok">Activo</span>' : '<span class="pill">Desactivado</span>'}</td><td class="right"><button class="btn sm" data-u="${u.id}">Editar</button></td></tr>`).join('')}</table>
       <p class="small muted"><b>Técnico</b> accede a las órdenes, los clientes y el punto de venta. <b>Encargado</b> también gestiona inventario, compras, reportes y anulaciones. <b>Administrador</b> también gestiona la configuración, los usuarios y las llaves de API. Puedes agregar usuarios sin límite.</p></div>`;
     const edit = (u) => { const m = modal(`<h2>${u ? 'Editar usuario' : 'Agregar usuario'}</h2><form id="uf">${field('Nombre', inp('name', u?.name, 'required autofocus'))}${field('Correo electrónico', inp('email', u?.email, 'type="email" required'))}${field('Rol', sel('role', Object.entries(LABELS.roles), u?.role || 'tech'))}${field(`Comisión (% sobre ${label('commission', S.commission_basis)} de sus reparaciones)`, inp('commission_rate', u?.commission_rate || 0, 'type="number" min="0" max="100" step="0.5"'))}${field(u ? 'Nueva contraseña (déjala en blanco para mantener la actual)' : 'Contraseña (mínimo 8 caracteres)', inp('password', '', `type="password" ${u ? '' : 'required minlength="8"'}`))}${u ? `<label class="check" style="margin-bottom:12px"><input type="checkbox" name="active" ${u.active ? 'checked' : ''}> Activo</label>` : ''}<button class="btn primary">Guardar</button></form>`);
       $('#uf', m).onsubmit = act(async (e) => { const f = form(e.target); if (!f.password) delete f.password; u ? await PUT('/users/' + u.id, f) : await POST('/users', f); closeModal(); pageSettings(el, 'users'); }); };
     $('#nu').onclick = () => edit(null); $$('[data-u]', t).forEach((b) => (b.onclick = () => edit(users.find((u) => u.id == b.dataset.u))));
   }
+  if (tab === 'security') {
+    const open = await GET('/device-passcodes/access');
+    if (!el.isConnected) return;
+    t.innerHTML = `<div class="grid g2"><div class="card"><h2>Resguardo de claves de equipos</h2>
+      ${S.can_capture_passcode ? '<p>Revisa cuántas claves antiguas requieren migración y cuáles requieren rotación. Prueba la restauración de un respaldo antes de aplicar los cambios.</p><button class="btn" id="preview-passcodes">Ver impacto</button>' : '<p>Configura DEVICE_PASSCODE_KEYS en el servidor para habilitar el resguardo de claves.</p>'}</div>
+      <div class="card"><h2>Últimas veces que se mostró una clave</h2>
+      ${open.length ? `<table><tr><th>Fecha</th><th>Orden</th><th>ID de usuario</th></tr>${open.map((event) => `<tr><td>${dt(event.created_at)}</td><td><a href="#/tickets/${event.ticket_id}">Ver OT</a></td><td>${esc(event.user_id)}</td></tr>`).join('')}</table>` : '<p class="muted">Aún no hay registros de acceso.</p>'}</div></div>`;
+    if ($('#preview-passcodes', t)) $('#preview-passcodes', t).onclick = act(async () => {
+      const preview = await GET('/device-passcodes/maintenance');
+      if (!el.isConnected) return;
+      const m = modal(`<h2>Migrar o rotar claves</h2><p>Llave de destino <b>${esc(preview.active_key_id)}</b></p>
+        <ul><li>Claves activas que se cifrarán: ${preview.legacy_active}</li><li>Claves de órdenes cerradas que se quitarán: ${preview.closed_to_clear}</li><li>Claves cifradas que se rotarán: ${preview.encrypted_to_rotate}</li></ul>
+        ${preview.legacy_active + preview.closed_to_clear + preview.encrypted_to_rotate ? '<form id="passcode-maintenance"><label class="check"><input type="checkbox" required> Probé la restauración del respaldo en una instalación aislada.</label><button class="btn primary" style="margin-top:12px">Aplicar cambios</button></form>' : '<p>Las claves guardadas están al día.</p>'}`);
+      const confirmation = $('#passcode-maintenance', m);
+      if (confirmation) confirmation.onsubmit = act(async () => {
+        await POST('/device-passcodes/maintenance', { snapshot: preview.snapshot, restoration_verified: $('input', confirmation).checked });
+        closeModal();
+        toast('Resguardo de claves actualizado');
+      });
+    });
+  }
   if (tab === 'ai') {
     const keys = await GET('/api-keys');
+    if (!el.isConnected) return;
     const base = (S.public_url || location.origin).replace(/\/$/, '');
     t.innerHTML = `<div class="grid g2"><div class="card"><h2>Conectar Claude o ChatGPT</h2>
-      <p>OpenRepairPOS incluye un <b>servidor MCP</b>. Los asistentes de IA pueden consultar órdenes de trabajo, cotizar reparaciones, agendar citas, revisar el stock y generar reportes.</p>
+      <p>Fixsum incluye un <b>servidor MCP</b>. Los asistentes de IA pueden consultar órdenes de trabajo, cotizar reparaciones, agendar citas, revisar el stock y generar reportes.</p>
       <h3>1. Crea una llave</h3><p class="small">Crea una llave de API y cópiala. Se muestra una sola vez.</p>
-      <h3>2. Agrega el conector</h3><div class="small"><b>Claude</b> (claude.ai o aplicación de escritorio): Configuración → Conectores → Agregar conector personalizado. Pega la URL de abajo.<br><b>ChatGPT</b>: Configuración → Aplicaciones y conectores → Avanzado → Modo desarrollador → Crear conector. Pega la URL y selecciona «Sin autenticación».<br><b>Claude Code</b>: <span class="mono">claude mcp add --transport http openrepairpos ${esc(base)}/mcp --header "Authorization: Bearer TU_LLAVE"</span></div>
-      <div class="code" style="margin-top:8px">${esc(base)}/mcp/TU_LLAVE</div>
-      <p class="small muted">Para conectarte desde Claude.ai o ChatGPT, el servidor debe estar disponible por HTTPS desde internet. Consulta el despliegue en el README. Protege la URL como una contraseña.</p></div>
+      <h3>2. Agrega el conector</h3><p class="small">Usa un cliente MCP que admita encabezados personalizados. Ingresa la URL y agrega el encabezado <span class="mono">Authorization: Bearer TU_LLAVE</span>. Usa HTTPS para conexiones remotas.</p>
+      <div class="code" style="margin-top:8px">${esc(base)}/mcp</div></div>
       <div class="card"><div class="row" style="justify-content:space-between"><h2>Llaves de API</h2><button class="btn primary" id="nk">+ Crear llave</button></div><div id="newkey"></div>
-      ${keys.length ? `<table><tr><th>Nombre</th><th>Llave</th><th>Último uso</th><th></th></tr>${keys.map((k) => `<tr><td>${esc(k.name)}</td><td class="mono">${esc(k.prefix)}…</td><td>${k.last_used_at ? dt(k.last_used_at) : 'Nunca'}</td><td class="right"><button class="btn sm danger" data-k="${k.id}">Revocar</button></td></tr>`).join('')}</table>` : '<div class="muted">Aún no hay llaves.</div>'}
-      <p class="small muted">Las mismas llaves funcionan con la API REST. Usa <span class="mono">Authorization: Bearer orp_…</span> en cualquier ruta <span class="mono">/api/…</span>.</p></div></div>`;
-    $('#nk').onclick = act(async () => { const name = prompt('Nombre de la llave (p. ej. "Claude", "ChatGPT", "Zapier")', 'Claude'); if (!name) return; const k = await POST('/api-keys', { name }); await pageSettings(el, 'ai'); $('#newkey').innerHTML = `<div class="card api-key" style="margin:10px 0"><b>Copia la llave ahora. Se muestra una sola vez.</b><div class="code" style="margin-top:6px">URL de MCP: ${esc(base)}/mcp/${esc(k.key)}\nLlave: ${esc(k.key)}</div><p class="small muted" style="margin:6px 0">Si tu asistente admite el encabezado Authorization: Bearer …, úsalo. La URL puede quedar en los registros.</p><button class="btn sm" id="cp">Copiar URL de MCP</button></div>`; $('#cp').onclick = () => navigator.clipboard.writeText(`${base}/mcp/${k.key}`).then(() => toast('Enlace copiado')); });
+      ${keys.length ? `<table><tr><th>Nombre</th><th>Llave</th><th>Permisos</th><th>Último uso</th><th></th></tr>${keys.map((k) => `<tr><td>${esc(k.name)}</td><td class="mono">${esc(k.prefix)}…</td><td>${esc({ read: 'Solo lectura', operate: 'Operativa', legacy: 'Anterior · solo lectura', custom: 'Personalizada' }[k.profile])}</td><td>${k.last_used_at ? dt(k.last_used_at) : 'Nunca'}</td><td class="right"><button class="btn sm danger" data-k="${k.id}">Revocar</button></td></tr>`).join('')}</table>` : '<div class="muted">Aún no hay llaves.</div>'}
+      <p class="small muted">La API REST usa el mismo encabezado y los mismos permisos. Si una llave estuvo incluida en una URL, crea una nueva, actualiza el cliente y revoca la anterior.</p></div></div>`;
+    $('#nk').onclick = () => {
+      const scopes = {
+        tickets: 'Órdenes de trabajo', customers: 'Clientes', inventory: 'Inventario', prices: 'Precios',
+        sales: 'Ventas', purchases: 'Órdenes de compra', appointments: 'Agenda', reports: 'Reportes',
+        finance: 'Finanzas', shop: 'Taller',
+      };
+      const profiles = [['read', 'Solo lectura'], ['operate', 'Operativa (lectura y escritura)'], ['custom', 'Personalizada']];
+      const m = modal(`<h2>Crear llave de API</h2><form id="api-key-form">${field('Nombre', inp('name', '', 'required autofocus maxlength="100"'))}
+        ${field('Permisos', sel('profile', profiles, 'read'))}
+        <fieldset id="api-scopes" hidden><legend>Permisos por área</legend>
+        ${Object.entries(scopes).map(([area, label]) => `<div class="row">${label}
+          <label class="check"><input type="checkbox" value="${area}:read" aria-label="Consultar ${label}"> Consultar</label>
+          ${['reports', 'shop'].includes(area) ? '' : `<label class="check"><input type="checkbox" value="${area}:write" aria-label="Modificar ${label}"> Modificar</label>`}</div>`).join('')}</fieldset>
+        <button class="btn primary">Crear llave</button></form>`);
+      $('[name=profile]', m).onchange = (e) => { $('#api-scopes', m).hidden = e.target.value !== 'custom'; };
+      $('#api-key-form', m).onsubmit = act(async (e) => {
+        const data = form(e.target);
+        if (data.profile === 'custom') data.scopes = $$('#api-scopes input:checked', m).map((checkbox) => checkbox.value);
+        const k = await POST('/api-keys', data);
+        closeModal();
+        await pageSettings(el, 'ai');
+        if (!el.isConnected) return;
+        $('#newkey', el).innerHTML = `<div class="card api-key" style="margin:10px 0"><b>Copia la llave ahora. Se muestra una sola vez.</b><div class="code" style="margin-top:6px">${esc(k.key)}</div><button class="btn sm" id="cp">Copiar llave</button></div>`;
+        $('#cp', el).onclick = () => navigator.clipboard.writeText(k.key).then(() => toast('Llave copiada'));
+      });
+    };
     $$('[data-k]', t).forEach((b) => (b.onclick = act(async () => { if (!confirm('¿Revocar esta llave? Los asistentes que la usan perderán el acceso.')) return; await DEL('/api-keys/' + b.dataset.k); pageSettings(el, 'ai'); })));
   }
   if (tab === 'integrations') {
@@ -896,16 +1802,21 @@ async function pageSettings(el, tab = 'store') {
     };
     const hooks = [...(S.webhooks || [])];
     const draw = () => {
-      t.innerHTML = `<div class="card"><h2>Webhooks</h2><p>Envía eventos a otras aplicaciones, como Zapier, Make, n8n y Google Sheets, o a tus propios scripts. OpenRepairPOS envía una solicitud POST con JSON a cada URL cuando se producen los eventos seleccionados.</p>
+      t.innerHTML = `<div class="card"><h2>Webhooks</h2><p>Envía eventos a otras aplicaciones, como Zapier, Make, n8n y Google Sheets, o a tus propios scripts. Fixsum envía una solicitud POST con JSON a cada URL cuando se producen los eventos seleccionados.</p>
         ${hooks.map((h, i) => `<div class="card" style="margin-bottom:10px;box-shadow:none"><div class="row"><input class="grow" data-url="${i}" value="${esc(h.url)}" placeholder="https://hooks.zapier.com/…"><button class="btn sm danger" data-del="${i}">Quitar</button></div>
           <div class="checks" style="margin-top:8px"><label class="check"><input type="checkbox" data-ev="${i}" value="*" ${(h.events || ['*']).includes('*') ? 'checked' : ''}> Todos los eventos</label>${Object.entries(events).map(([e, name]) => `<label class="check"><input type="checkbox" data-ev="${i}" value="${e}" ${(h.events || []).includes(e) ? 'checked' : ''}> ${name}</label>`).join('')}</div></div>`).join('') || '<div class="muted" style="margin-bottom:10px">Aún no hay webhooks.</div>'}
-        <div class="row"><button class="btn" id="wadd">+ Agregar webhook</button><button class="btn primary" id="wsave">Guardar</button><button class="btn" id="wtest">Enviar evento de prueba</button></div>
-        <p class="small muted">Cada solicitud lleva un cuerpo JSON <span class="mono">{ event, at, data }</span>. Configura la variable de entorno <span class="mono">WEBHOOK_SECRET</span> para firmar las solicitudes (encabezado <span class="mono">X-OpenRepairPOS-Signature</span>, HMAC-SHA256). Para otras integraciones, usa la API REST o las llaves MCP de la pestaña IA y API.</p></div>`;
+        <div class="row"><button class="btn" id="wadd">+ Agregar webhook</button><button class="btn primary" id="wsave">Guardar</button><button class="btn" id="wtest">Enviar evento de prueba</button><button class="btn" id="wresults">Ver resultados</button></div>
+        <p class="small muted">Cada solicitud lleva un cuerpo JSON <span class="mono">{ event, at, data }</span>. Configura la variable de entorno <span class="mono">WEBHOOK_SECRET</span> para firmar las solicitudes (encabezado <span class="mono">X-Fixsum-Signature</span>, HMAC-SHA256). Para otras integraciones, usa la API REST o las llaves MCP de la pestaña IA y API.</p></div>`;
       const collect = () => hooks.forEach((h, i) => { h.url = $(`[data-url="${i}"]`, t).value.trim(); const ev = $$(`[data-ev="${i}"]:checked`, t).map((x) => x.value); h.events = ev.includes('*') || !ev.length ? ['*'] : ev; });
       $('#wadd', t).onclick = () => { collect(); hooks.push({ url: '', events: ['*'] }); draw(); };
       $$('[data-del]', t).forEach((b) => (b.onclick = () => { collect(); hooks.splice(Number(b.dataset.del), 1); draw(); }));
       $('#wsave', t).onclick = act(async () => { collect(); S = await PUT('/settings', { webhooks: hooks.filter((h) => h.url) }); toast('Webhooks guardados'); });
-      $('#wtest', t).onclick = act(async () => { await POST('/webhooks/test'); toast('Evento de prueba enviado a los webhooks guardados'); });
+      $('#wtest', t).onclick = act(async () => { await POST('/webhooks/test'); toast('Evento de prueba puesto en cola'); });
+      $('#wresults', t).onclick = act(async () => {
+        const rows = await GET('/notifications');
+        const panel = modal(`<h2>Últimos avisos</h2>${rows.length ? `<ul>${rows.map((r) => `<li>${dt(r.created_at)} · ${esc(r.event)} · ${r.state === 'accepted' ? 'Aceptado por el proveedor' : r.state === 'failed' ? 'Falló' : 'Pendiente'}${r.error ? ` · ${esc(r.error)}` : ''} ${r.state === 'failed' ? `<button class="btn sm" data-notice="${esc(r.id)}">Reintentar</button>` : ''}</li>`).join('')}</ul>` : '<p>Sin avisos registrados.</p>'}`);
+        $$('[data-notice]', panel).forEach((b) => b.onclick = act(async () => { await POST(`/notifications/${b.dataset.notice}/retry`); b.replaceWith(document.createTextNode('Reintento programado')); }));
+      });
     };
     draw();
   }
@@ -922,4 +1833,5 @@ async function pageSettings(el, tab = 'store') {
 }
 
 window.closeModal = closeModal;
+$('#toast').innerHTML = noticeMarkup();
 boot();

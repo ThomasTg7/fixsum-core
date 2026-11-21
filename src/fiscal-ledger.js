@@ -1,0 +1,173 @@
+const { all, get, run, tx } = require('./db');
+const { isValidRut, cleanRut } = require('./rut');
+const { AppError, audit, localDay, money } = require('./services');
+
+const dateOK = (date) => typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+  Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0, 10) === date;
+const positive = (v) => Number.isSafeInteger(v) && v > 0;
+const balanceKinds = ['iva_remanente', 'utm'];
+const ledgerKinds = ['pago_proveedor', 'devolucion_venta', 'ppm_pagado', 'ajuste_base', 'pago_honorario', 'pago_sueldo', ...balanceKinds];
+
+function movement(data, actor) {
+  const { kind, date, amount, invoice_id = null, expense_id = null } = data;
+  const reference = String(data.reference ?? '').trim().slice(0, 180);
+  const period = data.tax_period || (kind === 'ppm_pagado' ? String(date).slice(0, 7) : null);
+  if (!ledgerKinds.includes(kind) || !dateOK(date) || !reference || !Number.isSafeInteger(amount) ||
+      (period !== null && (kind !== 'ppm_pagado' || !require('./chile').isMonthPeriod(period) || period > date.slice(0, 7))) ||
+      (kind === 'ajuste_base' ? amount === 0 : kind === 'iva_remanente' ? amount < 0 : !positive(amount))) {
+    throw new AppError('Revisa el tipo, la fecha, el monto en pesos y el respaldo del movimiento');
+  }
+  const expensePayment = kind === 'pago_proveedor';
+  const refund = kind === 'devolucion_venta';
+  if (expensePayment !== positive(expense_id) || refund !== positive(invoice_id) ||
+      (!expensePayment && expense_id !== null) || (!refund && invoice_id !== null)) throw new AppError('Selecciona el registro asociado al movimiento');
+  return tx(() => {
+    const key = balanceKinds.includes(kind) ? date.slice(0, 7) : reference;
+    const previous = get('SELECT * FROM fiscal_movements WHERE kind = ? AND reference = ?', kind, key);
+    if (previous) {
+      if (previous.date === date && previous.amount === amount && previous.invoice_id === invoice_id && previous.expense_id === expense_id &&
+          previous.tax_period === period && previous.evidence === reference) return previous;
+      throw new AppError('Ese respaldo o período ya tiene un movimiento distinto', 409);
+    }
+    const paid = (column, id, type) => get(`SELECT COALESCE(SUM(amount), 0) AS amount FROM fiscal_movements WHERE ${column} = ? AND kind = ?`, id, type).amount;
+    if (expensePayment) {
+      const expense = get('SELECT total FROM expenses WHERE id = ?', expense_id);
+      if (!expense || amount + paid('expense_id', expense_id, kind) > expense.total) throw new AppError('El pago supera el saldo del gasto');
+    }
+    if (refund) {
+      const sale = get("SELECT id FROM invoices WHERE id = ? AND status = 'void'", invoice_id);
+      const cash = get("SELECT COALESCE(SUM(amount),0) AS amount FROM payments WHERE invoice_id = ? AND deposit_id IS NULL AND method <> 'store_credit'", invoice_id).amount;
+      if (!sale || amount + paid('invoice_id', invoice_id, kind) > cash) throw new AppError('La devolución supera el dinero cobrado por la venta anulada');
+    }
+    const id = Number(run('INSERT INTO fiscal_movements (kind,date,amount,invoice_id,expense_id,reference,user_id,tax_period,evidence) VALUES (?,?,?,?,?,?,?,?,?)',
+      kind, date, amount, invoice_id, expense_id, key, actor.id, period, reference).lastInsertRowid);
+    audit(actor.name, 'fiscal.movement', { id, reference });
+    return get('SELECT * FROM fiscal_movements WHERE id = ?', id);
+  });
+}
+
+function document(data, actor) {
+  const { direction, type, date, iva, reference_id = null, invoice_id = null, expense_id = null } = data;
+  const issuer = cleanRut(data.issuer_rut);
+  const folio = String(data.folio ?? '').trim();
+  const originalTypes = ['boleta', 'factura', 'factura_exenta', 'boleta_exenta'];
+  const adjustment = ['nota_credito', 'nota_debito'].includes(type);
+  if (!['venta', 'compra'].includes(direction) || ![...originalTypes, 'nota_credito', 'nota_debito'].includes(type) ||
+      !isValidRut(issuer) || !/^[1-9]\d{0,14}$/.test(folio) || !dateOK(date) || !Number.isSafeInteger(iva) || iva < 0 ||
+      (type.endsWith('_exenta') && iva !== 0) || (type === 'boleta' && direction === 'compra' && iva !== 0) ||
+      (adjustment !== positive(reference_id)) || (!adjustment && reference_id !== null) ||
+      (invoice_id !== null && (direction !== 'venta' || !positive(invoice_id))) ||
+      (expense_id !== null && (direction !== 'compra' || !positive(expense_id)))) throw new AppError('Revisa los datos y la referencia del documento tributario');
+  return tx(() => {
+    if (adjustment) {
+      const original = get('SELECT * FROM fiscal_documents WHERE id = ?', reference_id);
+      if (!original || original.reference_id || original.direction !== direction || original.issuer_rut !== issuer || original.date > date ||
+          (invoice_id && original.invoice_id !== invoice_id) || (expense_id && original.expense_id !== expense_id) ||
+          (data.reconciled === true && !original.reconciled)) throw new AppError('Verifica el documento original del ajuste');
+    }
+    if (invoice_id && !get('SELECT 1 FROM invoices WHERE id = ?', invoice_id)) throw new AppError('Venta no encontrada', 404);
+    if (expense_id && !get('SELECT 1 FROM expenses WHERE id = ?', expense_id)) throw new AppError('Gasto no encontrado', 404);
+    const previous = get('SELECT * FROM fiscal_documents WHERE issuer_rut = ? AND type = ? AND folio = ?', issuer, type, folio);
+    const reconciled = data.reconciled === true ? 1 : 0;
+    if (previous) {
+      if (previous.direction !== direction || previous.date !== date || previous.iva !== iva || previous.reference_id !== reference_id ||
+          previous.invoice_id !== invoice_id || previous.expense_id !== expense_id) throw new AppError('El folio ya está registrado para este emisor y tipo', 409);
+      if (reconciled && !previous.reconciled) {
+        run('UPDATE fiscal_documents SET reconciled=1 WHERE id=?', previous.id);
+        audit(actor.name, 'fiscal.reconcile', { id: previous.id });
+      }
+      return { ...previous, reconciled: Math.max(previous.reconciled, reconciled) };
+    }
+    if (!adjustment && ((invoice_id && get('SELECT 1 FROM fiscal_documents WHERE invoice_id=? AND reference_id IS NULL', invoice_id)) ||
+        (expense_id && get('SELECT 1 FROM fiscal_documents WHERE expense_id=? AND reference_id IS NULL', expense_id)))) throw new AppError('Ya existe un documento original para este registro', 409);
+    const id = Number(run(`INSERT INTO fiscal_documents (direction,type,issuer_rut,folio,date,iva,reference_id,invoice_id,expense_id,reconciled,user_id)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?)`, direction, type, issuer, folio, date, iva, reference_id, invoice_id, expense_id, reconciled, actor.id).lastInsertRowid);
+    audit(actor.name, 'fiscal.document', { id });
+    return get('SELECT * FROM fiscal_documents WHERE id = ?', id);
+  });
+}
+
+function list(period) {
+  const from = period + '-01';
+  const to = period + '-31';
+  return {
+    documents: all('SELECT * FROM fiscal_documents WHERE date BETWEEN ? AND ? ORDER BY date,id', from, to),
+    movements: all('SELECT * FROM fiscal_movements WHERE date BETWEEN ? AND ? ORDER BY date,id', from, to),
+  };
+}
+function ppmPaid(period) {
+  return money(get("SELECT COALESCE(SUM(amount),0) AS total FROM fiscal_movements WHERE kind='ppm_pagado' AND COALESCE(tax_period,substr(date,1,7))=?", period).total);
+}
+
+function closings(period) {
+  return all('SELECT * FROM fiscal_closings WHERE period = ? ORDER BY id DESC', period).map((r) => ({ ...r, summary: JSON.parse(r.summary) }));
+}
+function close(period, data, actor) {
+  const source = String(data.source ?? '').trim().slice(0, 600);
+  if (!source) throw new AppError('Indica el respaldo de la revisión');
+  return tx(() => {
+    const m = require('./finance').taxMonth(period);
+    const summary = { ingreso_comercial: m.resultado.ingresos_netos, utilidad_comercial: m.resultado.utilidad,
+      cobros: m.caja.received, pagos: m.caja.paid, base_renta: m.renta.base, iva_debito: m.iva_debito, iva_credito: m.iva_credito,
+      remanente_siguiente: m.remanente_siguiente, ppm: m.ppm, ppm_pagado: m.ppm_pagado, pendientes: m.pendientes };
+    const json = JSON.stringify(summary);
+    const previous = get('SELECT id, summary, source FROM fiscal_closings WHERE period=? ORDER BY id DESC LIMIT 1', period);
+    if (previous?.summary === json && previous.source === source) return { id: previous.id, summary };
+    const id = Number(run('INSERT INTO fiscal_closings (period,summary,source,user_id) VALUES (?,?,?,?)', period, json, source, actor.id).lastInsertRowid);
+    audit(actor.name, 'fiscal.close', { period, id });
+    return { id, summary };
+  });
+}
+function cash(from, to, tz) {
+  const day = (column) => localDay(column, tz);
+  const rows = all(`SELECT * FROM (
+    SELECT 'cobro' AS kind, ${day('created_at')} AS date, amount, id AS ref, invoice_id FROM payments WHERE deposit_id IS NULL AND method <> 'store_credit'
+    UNION ALL SELECT 'abono', ${day('created_at')}, amount, id, invoice_id FROM ticket_deposits
+    UNION ALL SELECT 'devolucion_abono', ${day('refunded_at')}, -amount, id, invoice_id FROM ticket_deposits WHERE refunded_at IS NOT NULL
+    UNION ALL SELECT kind, date, -amount, id, invoice_id FROM fiscal_movements WHERE kind IN ('pago_proveedor','devolucion_venta','pago_honorario','pago_sueldo','ppm_pagado')
+  ) WHERE date BETWEEN ? AND ? ORDER BY date, kind, ref`, from, to);
+  const received = money(rows.reduce((sum, row) => sum + Math.max(0, row.amount), 0));
+  const paid = money(rows.reduce((sum, row) => sum - Math.min(0, row.amount), 0));
+  return { received, paid, balance: received - paid, rows };
+}
+
+function receivedNet(from, to, tz) {
+  const day = (name) => localDay(name, tz);
+  // Allocate the net base cumulatively so partial payments add up to the original document at the peso.
+  const sales = all(`WITH receipts AS (
+    SELECT p.id, p.invoice_id, p.amount, CASE WHEN p.deposit_id IS NULL THEN ${day('p.created_at')}
+      ELSE MAX(${day('p.created_at')}, ${day('i.created_at')}) END AS date, i.total, i.tax,
+      ${day('p.allocation_released_at')} AS released
+    FROM payments p JOIN invoices i ON i.id = p.invoice_id
+    WHERE i.total > 0 AND (i.status <> 'void' OR i.voided_at IS NOT NULL)
+  ), allocation AS (
+    SELECT *, SUM(amount) OVER (PARTITION BY invoice_id ORDER BY date,id) AS accumulated FROM receipts
+  ), slices AS (
+    SELECT invoice_id, id, date, released, ROUND(MIN(total, accumulated)*(total-tax)/total) -
+      ROUND(MIN(total, accumulated-amount)*(total-tax)/total) AS amount FROM allocation
+  ) SELECT * FROM (
+    SELECT invoice_id,id,date,amount FROM slices
+    UNION ALL SELECT invoice_id,id,released,-amount FROM slices WHERE released IS NOT NULL
+  ) WHERE date BETWEEN ? AND ? ORDER BY date,id`, from, to);
+  const refunds = all(`WITH refunds AS (
+    SELECT m.id, m.date, m.amount, m.invoice_id, i.total, i.tax,
+      SUM(m.amount) OVER (PARTITION BY m.invoice_id ORDER BY m.date,m.id) AS accumulated
+    FROM fiscal_movements m JOIN invoices i ON i.id=m.invoice_id WHERE m.kind='devolucion_venta' AND i.total > 0
+  ) SELECT id, date, invoice_id, ROUND((accumulated-amount)*(total-tax)/total)-ROUND(accumulated*(total-tax)/total) AS amount
+    FROM refunds WHERE date BETWEEN ? AND ?`, from, to);
+  return { amount: money([...sales, ...refunds].reduce((sum, row) => sum + row.amount, 0)), sales, refunds };
+}
+
+function paidDeductible(from, to) {
+  const rows = all(`WITH payments AS (
+    SELECT m.id, m.date, m.amount, m.expense_id, e.total, e.net, e.iva_credit,
+      SUM(m.amount) OVER (PARTITION BY expense_id ORDER BY m.date,m.id) AS accumulated
+    FROM fiscal_movements m JOIN expenses e ON e.id = m.expense_id
+    WHERE m.kind = 'pago_proveedor' AND e.deductible = 1 AND e.doc_type <> 'sin_documento'
+  ) SELECT id,date,expense_id, CASE WHEN iva_credit = 0 THEN amount ELSE
+    ROUND(accumulated*net/total)-ROUND((accumulated-amount)*net/total) END AS amount
+    FROM payments WHERE date BETWEEN ? AND ?`, from, to);
+  return { rows, amount: money(rows.reduce((sum, row) => sum + row.amount, 0)) };
+}
+
+module.exports = { cash, close, closings, document, list, movement, paidDeductible, ppmPaid, receivedNet };

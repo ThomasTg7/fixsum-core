@@ -1,8 +1,8 @@
 # AGENTS.md
 
-Instructions for AI coding agents (Codex, Claude Code, Cursor, Copilot and others) working on OpenRepairPOS. Humans: see [README.md](README.md).
+Instructions for AI coding agents (Codex, Claude Code, Cursor, Copilot and others) working on Fixsum. Humans: see [README.md](README.md).
 
-OpenRepairPOS is open-source software for repair shops in Chile. Each shop runs its own copy on Node.js or Cloudflare Workers. The app includes an MCP server, repair orders, POS, inventory, invoices and finance.
+Fixsum is open-source software for repair shops in Chile. Each shop runs its own copy on Node.js or Cloudflare Workers. The app includes an MCP server, repair orders, POS, inventory, invoices and finance.
 
 ## Commands
 
@@ -39,11 +39,11 @@ Run the tests on **both** runtimes when you touch the database, transactions, th
 ## Rules that must not be broken
 
 1. **Zero data collection.** Never add analytics, telemetry, error reporting, "phone home" calls or any request to a service the shop did not configure itself. The only outbound calls allowed are the shop's own email, SMS and webhook settings.
-2. **Device passcodes never leave the shop.** They must not appear on the public tracking page, in MCP output, in webhooks or in logs. MCP output is scrubbed in `src/mcp.js` (`noSecrets`); keep it that way for new tools.
+2. **Device passcodes never leave the shop.** They must not appear on the public tracking page, in MCP output, in webhooks or in logs. New MCP tools need explicit output projections, including nested fields. Only the audited staff reveal action returns a passcode.
 3. **Proveedor de repuestos configurable.** No existe ningún proveedor fijo. El enlace de búsqueda lo define el taller (`supplier_search_*`) y está apagado por defecto. Nunca agregues a esos enlaces datos que identifiquen al taller, usuarios o clientes.
 4. **Money and stock changes go through `tx()`** so a failure rolls everything back. Use `money()` for currency rounding, `posQty()` for quantities from clients, and `lim()` for list limits.
 5. **Never trust client input for internal flags.** For example, `from_ticket` on invoice lines is set by the server only; route params (ticket, invoice, customer ids) always override the request body (`{ ...c.body, ticket_id: c.id }`).
-6. **Roles:** `tech` < `manager` < `admin`. API keys act as `manager`. Check the role on every new route.
+6. **Roles:** `tech` < `manager` < `admin`. API keys have per-area read and write permissions within a manager ceiling. Check the role and integration permissions on every new route.
 7. **Errors:** throw `AppError(message, status)` for anything the user can fix. Database constraint errors are translated by `friendlyError()`; never return raw SQL errors.
 8. **No new runtime dependencies** without a strong reason. Everything must run on both Node.js and Cloudflare Workers (web-standard `Request`/`Response`, no Node-only APIs in shared code).
 9. **Frontend:** strict Content-Security-Policy, so no inline scripts or `onclick=` attributes. Escape all user text with `esc()` before inserting HTML.

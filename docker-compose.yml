@@ -1,12 +1,11 @@
 services:
-  openrepairpos:
+  fixsum:
     build: .
-    # image: ghcr.io/turkert/openrepairpos:latest   # once published
     ports:
-      - "3000:3000"
+      - "${FIXSUM_BIND:-127.0.0.1}:3000:3000"
     volumes:
       - ./data:/data          # your database lives here — back this folder up
     env_file:
       - path: .env
-        required: false   # copy .env.example to .env for email/SMS
+        required: false   # set SETUP_CODE in .env for a fresh shop
     restart: unless-stopped

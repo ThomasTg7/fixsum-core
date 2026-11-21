@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="es-CL">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Revisión de fases · Fixsum Chile</title>
+  <link rel="icon" href="../public/logo-light.svg" type="image/svg+xml">
+  <style>
+    :root {
+      color-scheme: light;
+      --paper: #fff; --wash: #f3f8f5; --ink: #132743; --muted: #516475;
+      --green: #277357; --mint: #dcefe5; --line: #d9e6e0;
+      --night: #132335; --night-ink: #eff6fa; --night-muted: #b1c3d0;
+      --urgent: #942f27; --urgent-bg: #fff0eb; --medium: #745014; --medium-bg: #fcf1d8;
+      font: 16px/1.55 'Segoe UI', system-ui, sans-serif;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    html { scroll-padding-top: 20px; }
+    body { margin: 0; color: var(--ink); background: var(--wash); }
+    a { color: var(--green); text-underline-offset: .22em; }
+    a:focus-visible, summary:focus-visible { outline: 2px solid #419b78; outline-offset: 4px; }
+    h1, h2, h3, p { margin: 0; }
+    .skip { position: absolute; top: -100px; z-index: 2; padding: 10px; background: var(--paper); }
+    .skip:focus { top: 6px; }
+    .layout { display: grid; grid-template-columns: 232px minmax(0, 1fr); min-height: 100vh; }
+    .rail { position: sticky; top: 0; align-self: start; min-height: 100vh; padding: 30px 19px; background: var(--night); color: var(--night-ink); }
+    .brand { display: flex; gap: 10px; align-items: center; padding: 0 5px 24px; font-weight: 700; }
+    .brand img { width: 40px; height: 40px; }
+    .brand small { display: block; color: var(--night-muted); font-size: 12px; font-weight: 500; }
+    .rail nav { display: grid; gap: 4px; border-top: 1px solid #34495d; padding-top: 15px; }
+    .rail nav a { display: block; color: var(--night-ink); padding: 10px 11px; border-radius: 8px; text-decoration: none; }
+    .rail nav a:hover, .rail nav a:focus-visible { background: #23394c; }
+    .wrap { max-width: 1260px; padding: 36px clamp(20px, 4.4vw, 66px) 48px; margin: 0 auto; }
+    .hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(230px, 290px); gap: 22px; align-items: end; padding-bottom: 35px; border-bottom: 1px solid var(--line); }
+    .meta { color: var(--green); font-size: 13px; font-weight: 700; }
+    h1 { font-size: clamp(2.65rem, 5.2vw, 5.25rem); line-height: .99; letter-spacing: -.075em; margin: 11px 0 18px; }
+    .lead { color: var(--muted); max-width: 51ch; }
+    .hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 21px; font-size: 14px; }
+    .action { display: inline-flex; min-height: 44px; align-items: center; padding: 8px 13px; border-radius: 8px; border: 1px solid var(--line); background: var(--paper); color: var(--ink); text-decoration: none; font-weight: 650; }
+    .action.primary { background: var(--green); color: white; border-color: var(--green); }
+    .action:hover { text-decoration: underline; }
+    .evidence { border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; background: var(--paper); }
+    .evidence h2 { font-size: 16px; }
+    .evidence dl { margin: 10px 0 0; }
+    .evidence dl div { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 6px 0; border-top: 1px solid var(--line); }
+    .evidence dt, .evidence p { font-size: 13px; color: var(--muted); }
+    .evidence dd { margin: 0; font-size: 14px; font-weight: 700; text-align: right; }
+    .evidence p { margin-top: 7px; }
+    section { margin-top: 32px; }
+    .section-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 14px; margin-bottom: 13px; }
+    .section-head h2 { font-size: clamp(1.4rem, 3vw, 1.95rem); line-height: 1.15; letter-spacing: -.035em; }
+    .section-head p { color: var(--muted); font-size: 14px; }
+    .priorities { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .priority { display: block; border: 1px solid var(--line); background: var(--paper); border-radius: 12px; padding: 14px; color: var(--ink); text-decoration: none; }
+    .priority:hover { border-color: var(--green); }
+    .priority strong { display: block; margin: 8px 0 4px; line-height: 1.25; }
+    .priority p { font-size: 14px; color: var(--muted); }
+    .pill { display: inline-flex; align-items: center; padding: 3px 8px; border-radius: 5px; white-space: nowrap; background: var(--mint); color: #1d624b; font-size: 12px; font-weight: 700; }
+    .pill.high { background: var(--urgent-bg); color: var(--urgent); }
+    .pill.medium { background: var(--medium-bg); color: var(--medium); }
+    .phase { background: var(--paper); border: 1px solid var(--line); border-radius: 12px; }
+    .phase + .phase { margin-top: 8px; }
+    .phase:target { border-color: var(--green); box-shadow: 0 0 0 2px var(--mint); }
+    summary { cursor: pointer; padding: 12px 15px; list-style: none; }
+    summary::-webkit-details-marker { display: none; }
+    .phase-title { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto 14px; align-items: center; gap: 9px; min-height: 30px; }
+    .phase-title b { line-height: 1.22; }
+    .phase-title::after { content: ''; width: 8px; height: 8px; border: solid var(--green); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+    details[open] .phase-title::after { transform: rotate(225deg); }
+    .phase-number { color: var(--green); font-size: 13px; font-variant-numeric: tabular-nums; }
+    .phase-body { padding: 0 16px 14px 54px; }
+    .phase-body h3 { font-size: 15px; margin-top: 12px; }
+    .phase-body p { margin-top: 4px; }
+    .phase-body > p:first-child, .phase-body .ref { color: var(--muted); }
+    .phase-body .ref { display: block; font-size: 13px; margin-top: 4px; overflow-wrap: anywhere; }
+    code { font-size: .92em; }
+    .logos { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .logo-card { padding: 17px; border-radius: 12px; border: 1px solid var(--line); background: #fff; }
+    .logo-card.dark { background: #101923; color: #eaf0f5; border-color: #3b5266; }
+    .logo-sample { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin: 10px 0; }
+    .logo-sample img { width: 64px; height: 64px; }
+    .logo-sample b { line-height: 1.1; font-size: clamp(1.18rem, 2.5vw, 1.75rem); letter-spacing: -.045em; }
+    .logo-card p { color: var(--muted); font-size: 14px; margin-bottom: 10px; }
+    .logo-card.dark p { color: var(--night-muted); }
+    .logo-card.dark a { color: #76dec4; }
+    footer { margin-top: 32px; padding-top: 14px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+    @media (max-width: 920px) {
+      .layout { grid-template-columns: minmax(0, 1fr); }
+      .rail { position: static; min-height: auto; padding: 16px 20px; }
+      .brand { padding: 0 0 10px; }
+      .rail nav { display: flex; flex-wrap: wrap; padding-top: 7px; }
+      .rail nav a { padding: 7px 9px; font-size: 14px; }
+    }
+    @media (max-width: 640px) {
+      .hero, .priorities, .logos { grid-template-columns: minmax(0, 1fr); }
+      .wrap { padding-top: 26px; }
+      .phase-title { grid-template-columns: 24px minmax(0, 1fr) auto 12px; gap: 6px; }
+      .phase-title b { font-size: 14px; }
+      .phase-body { padding-left: 15px; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#contenido">Saltar al contenido</a>
+  <div class="layout">
+    <aside class="rail">
+      <div class="brand"><img src="../public/logo-dark.svg" alt="" width="40" height="40"><div>Fixsum<small>Revisión de la rama Chile</small></div></div>
+      <nav aria-label="Secciones del informe">
+        <a href="#prioridades">Prioridades</a>
+        <a href="#fixsum">Cambios en Fixsum</a>
+        <a href="#fases">Fases 0 a 10</a>
+        <a href="#apariencia">Logo y apariencia</a>
+      </nav>
+    </aside>
+
+    <main class="wrap" id="contenido">
+      <header class="hero">
+        <div>
+          <p class="meta">18 de noviembre de 2026 · Rama <code>chile</code> · Base <code>404c45f</code></p>
+          <h1>Revisión de fases</h1>
+          <p class="lead">Comparé el plan con el código, corrí la suite en ambos runtimes y probé casos de borde en una base desechable. La implementación llega hasta la validación local de Cloudflare. La publicación, fase 10.2, sigue pendiente.</p>
+          <div class="hero-actions">
+            <a class="action primary" href="http://127.0.0.1:17300/" target="_blank" rel="noopener">Abrir taller de ejemplo</a>
+            <a class="action" href="#fases">Ver revisión por fase</a>
+          </div>
+        </div>
+        <div class="evidence">
+          <h2>Verificación inicial</h2>
+          <dl>
+            <div><dt>Plan revisado</dt><dd>11 fases</dd></div>
+            <div><dt>Suite Node.js</dt><dd>28 aprobadas</dd></div>
+            <div><dt>Suite Wrangler</dt><dd>28 aprobadas</dd></div>
+            <div><dt>Paquete de Cloudflare</dt><dd>Simulación aprobada</dd></div>
+          </dl>
+          <p>Demo local con datos ficticios.</p>
+        </div>
+      </header>
+
+      <section id="fixsum" aria-labelledby="fixsum-titulo">
+        <div class="section-head"><h2 id="fixsum-titulo">Revisión de los flujos de Fixsum</h2></div>
+        <div class="phase phase-body">
+          <p>La verificación actual pasó 34 pruebas en Node.js y 34 en Wrangler local. También se probó la recepción y el cobro en el navegador a ancho móvil.</p>
+          <h3>Jornada y navegación</h3>
+          <p>El panel y el menú muestran la entrada o la última salida. La acción cambia al terminar y el estado se recupera al recargar. Los accesos, pasos y selectores animados siguen la preferencia de movimiento del dispositivo.</p>
+          <h3>Recepción de equipos y catálogo</h3>
+          <p>La orden guía por cliente, equipo y entrega. Los selectores ofrecen opciones guardadas y permiten escribir otra para esa orden o agregarla al catálogo. Desde la orden, un encargado puede crear un repuesto o servicio sin salir.</p>
+          <h3>Compra, stock y tratamiento tributario</h3>
+          <p>Las compras quedan agrupadas en Gastos, Reportes e Impuestos según su respaldo. La compra de una pieza recuperada de un equipo usado puede quedar como gasto de inventario sin respaldo, con costo operativo y sin deducción en la estimación. El costo de un mismo ítem usa promedio ponderado. Si una recepción supera lo pendiente en su OC, se rechaza antes de sumar stock.</p>
+          <small class="ref">Guías del SII · <a href="https://www.sii.cl/preguntas_frecuentes/impuestos_mensuales/001_130_0622.htm" target="_blank" rel="noopener">Crédito fiscal</a> · <a href="https://www.sii.cl/destacados/ley_cumplimiento_obligaciones_tributarias/bienes_usados_facturas.html" target="_blank" rel="noopener">Compras de bienes usados</a>.</small>
+          <h3>Abonos y cobro</h3>
+          <p>En una prueba con un repuesto de $19.900 y $5.000 de abono previo, la venta mostró $14.900 de saldo. Se registró otro abono de $4.900 y luego el pago de los $10.000 restantes. El comprobante mostró el abono y los otros pagos por separado y quedó con saldo $0.</p>
+          <h3>Pendientes de revisión</h3>
+          <p>Quedan por revisar la estabilidad histórica del PPM y el IDPC, el redondeo del detalle de algunas facturas, y los requisitos y parámetros tributarios por período. Los registros de invocación de Cloudflare quedaron desactivados en la configuración del repositorio. La publicación de producción sigue pendiente.</p>
+        </div>
+      </section>
+
+      <section id="prioridades" aria-labelledby="prioridades-titulo">
+        <div class="section-head"><h2 id="prioridades-titulo">Prioridades de la revisión inicial</h2><p>Hallazgos sobre la base histórica del informe.</p></div>
+        <div class="priorities">
+          <a class="priority" href="#fase-10"><span class="pill">Corregido · Fase 10</span><strong>Privacidad de los registros</strong><p>La configuración de Fixsum desactiva los registros de invocación.</p></a>
+          <a class="priority" href="#fase-6"><span class="pill">Corregido · Fase 6</span><strong>La recepción podía inflar el stock</strong><p>Fixsum ahora verifica la cantidad pendiente antes de sumar stock.</p></a>
+          <a class="priority" href="#fase-8"><span class="pill high">Alta · Fase 8</span><strong>El PPM histórico se recalcula</strong><p>Un mismo período pasó de $250 a $500 al cambiar la tasa global.</p></a>
+        </div>
+      </section>
+
+      <section id="fases" aria-labelledby="fases-titulo">
+        <div class="section-head"><h2 id="fases-titulo">Fases 0 a 10</h2><p>Abre cada fase para ver el resultado, la evidencia y qué conviene decidir.</p></div>
+
+        <details class="phase" id="fase-0">
+          <summary><span class="phase-title"><span class="phase-number">00</span><b>Preparación</b><span class="pill">Verificada</span></span></summary>
+          <div class="phase-body">
+            <p>La rama activa es <code>chile</code>, la versión local es 0.5.0 y el historial tiene los hitos hasta <code>404c45f</code>. Confirmé entorno Node 24.6.0 y la suite de base.</p>
+            <h3>Publicación pendiente</h3>
+            <p>El remoto configurado es <code>origin</code>, del proyecto de origen. El remoto propio <code>taller</code> aparece como paso de la fase 10.2.</p>
+            <small class="ref">Fuentes · package.json, git log, git remote, PLAN-CHILE.md §§ 0.1 y 10.2.</small>
+          </div>
+        </details>
+
+        <details class="phase" id="fase-1">
+          <summary><span class="phase-title"><span class="phase-number">01</span><b>CLP entero e IVA incluido</b><span class="pill medium">Revisar</span></span></summary>
+          <div class="phase-body">
+            <p>Las pruebas cubren el desglose del IVA incluido, el prorrateo de descuentos y los reportes con ventas netas.</p>
+            <h3>El detalle de la factura puede descuadrar por redondeo</h3>
+            <p>Con tres unidades de $10 brutos, la pantalla calcula $8 netos por unidad y muestra un monto de $24. La venta guarda $25 netos al calcular el IVA sobre el conjunto. Conviene repartir el redondeo o mostrar un ajuste en el comprobante.</p>
+            <small class="ref">Cálculo comprobado · src/services.js:645–656, public/app.js:689–694.</small>
+            <h3>La actualización desde la versión original requiere una decisión sobre los datos</h3>
+            <p>El arranque reutiliza los importes y ajustes guardados. Las migraciones agregan campos y traducen estados. Una instalación que guardaba precios netos o usaba otra moneda necesita un procedimiento de conversión validado antes de usar los nuevos cálculos.</p>
+            <small class="ref">Revisión de código · src/db.js:127–158, src/services.js:145 y :659.</small>
+          </div>
+        </details>
+
+        <details class="phase" id="fase-2">
+          <summary><span class="phase-title"><span class="phase-number">02</span><b>Traducción del backend</b><span class="pill medium">Detalle</span></span></summary>
+          <div class="phase-body">
+            <p>La migración traduce estados anteriores y conserva estados personalizados. La suite cubre ese caso y el flujo de MCP.</p>
+            <h3>Quedan textos de operación en inglés</h3>
+            <p>La referencia generada al aplicar un abono empieza con <code>Deposit</code>. Algunos errores de validación también usan <code>lines</code> o <code>payments</code>. Conviene traducir las referencias nuevas y los errores de cara al usuario, conservando la lectura de registros anteriores.</p>
+            <small class="ref">Revisión de código · src/services.js:664–665 y :715.</small>
+          </div>
+        </details>
+
+        <details class="phase" id="fase-3">
+          <summary><span class="phase-title"><span class="phase-number">03</span><b>Interfaz en español</b><span class="pill medium">Revisar</span></span></summary>
+          <div class="phase-body">
+            <p>La navegación, las OT, el POS, la configuración y el seguimiento usan español de Chile. Esta entrega agrega el selector de apariencia.</p>
+            <h3>El asistente toma la zona horaria del navegador</h3>
+            <p>Una instalación iniciada desde un navegador configurado en UTC guarda UTC para el taller. El cliente también usa su propia zona para fechas de pantalla. Cerca de medianoche o de fin de mes, la vista y el período que calcula el servidor pueden diferir. Conviene confirmar la zona del taller en el asistente y usarla en las pantallas de operación.</p>
+            <small class="ref">Entrada UTC confirmada en el alta · public/app.js:20–23 y :135, src/api.js:25–32, src/finance.js:365.</small>
+          </div>
+        </details>
+
+        <details class="phase" id="fase-4">
+          <summary><span class="phase-title"><span class="phase-number">04</span><b>Proveedor configurable</b><span class="pill">Verificada</span></span></summary>
+          <div class="phase-body">
+            <p>La búsqueda parte apagada. Al habilitarla, el enlace usa una URL HTTPS elegida por el taller y una búsqueda codificada con el SKU del proveedor o el nombre del ítem. La suite verifica el destino fijo, el enlace y la posibilidad de desactivarlo.</p>
+            <h3>La lista de reposición tiene un tope silencioso</h3>
+            <p>Si más de 500 ítems están bajo el mínimo, la vista, el CSV y la orden creada desde esa lista pueden quedar incompletos. Conviene indicar el tope o paginar la reposición si el taller maneja ese volumen.</p>
+            <small class="ref">Revisión de código · src/services.js:921–947, public/app.js:726–738, test/app.test.js · proveedor de búsqueda configurable.</small>
+          </div>
+        </details>
+
+        <details class="phase" id="fase-5">
+          <summary><span class="phase-title"><span class="phase-number">05</span><b>RUT, boleta y factura</b><span class="pill medium">Revisar</span></span></summary>
+          <div class="phase-body">
+            <p>La suite cubre módulo 11, RUT y giro del cliente para facturas, tipo de documento, tasa de IVA histórica y folio manual. Los comprobantes son internos.</p>
+            <h3>La reimpresión toma datos actuales del taller y del cliente</h3>
+            <p>En la prueba, al editar la empresa del cliente, la venta anterior pasó a mostrar el nombre nuevo. También se pudo crear una factura interna con el RUT del taller vacío. Hay que decidir qué datos deben quedar registrados al crear la venta y qué campos exige el comprobante.</p>
+            <small class="ref">Confirmado en Node · src/services.js:677–682 y :739–753, public/app.js:437 y :695.</small>
+            <h3>El permiso de folio difiere entre crear y editar</h3>
+            <p>La edición tiene permiso de encargado. El servicio de creación guarda el folio que recibe y la creación REST permite el rol técnico. Conviene aplicar la misma regla de rol al guardar el folio inicial.</p>
+            <small class="ref">Revisión de código · src/api.js:80 y :103–107, src/services.js:659 y :698–700.</small>
+          </div>
+        </details>
+
+        <details class="phase" id="fase-6" open>
+          <summary><span class="phase-title"><span class="phase-number">06</span><b>Gastos e IVA crédito</b><span class="pill high">Alta</span></span></summary>
+          <div class="phase-body">
+            <p>La suite cubre gastos, IVA crédito, folio duplicado dentro de una OC y reversión de stock cuando falla el registro asociado.</p>
+            <h3>La recepción aceptaba más unidades de las pedidas</h3>
+            <p>Una OC por 2 unidades aceptó el registro de 3 y dejó 3 en stock. Fixsum ahora valida el saldo pendiente dentro de la transacción, incluso si una línea aparece más de una vez en la recepción.</p>
+            <small class="ref">Confirmado en Node · src/services.js:883–916.</small>
+            <h3>Un gasto ingresado solo por su total podía cambiar de monto</h3>
+            <p>Al enviar por la API una factura con total $3, quedaba guardada en $4. Fixsum conserva el total informado y obtiene el IVA como la diferencia respecto del neto redondeado cuando no se envía un desglose.</p>
+            <small class="ref">Confirmado en Node · src/finance.js:59–75.</small>
+          </div>
+        </details>
+
+        <details class="phase" id="fase-7">
+          <summary><span class="phase-title"><span class="phase-number">07</span><b>Honorarios y sueldos</b><span class="pill high">Alta</span></span></summary>
+          <div class="phase-body">
+            <p>Los registros de honorarios guardan la tasa aplicada. Los sueldos avanzados guardan el desglose y las tasas, y la suite cubre el acceso por rol.</p>
+            <h3>Una retención mayor al 100 % deja un líquido negativo</h3>
+            <p>Se guardaron $100.000 brutos al 120 % con líquido de −$20.000. Conviene validar el rango en el formulario, al guardar el honorario y en la configuración de la tasa predeterminada.</p>
+            <small class="ref">Confirmado en Node · src/finance.js:143–157, src/services.js:166–168.</small>
+            <h3>Un sueldo nuevo para un mes anterior usa las tasas actuales</h3>
+            <p>La vista previa y el guardado conservan el desglose cuando se editan los datos descriptivos de un sueldo existente. Al ingresar por primera vez un sueldo de un período anterior, el cálculo toma la UF y las tasas de hoy. Conviene permitir elegir los parámetros del período o mostrar cuáles se aplicarán.</p>
+            <small class="ref">Revisión de código · src/finance.js:207–239, public/finanzas.js:342–360.</small>
+          </div>
+        </details>
+
+        <details class="phase" id="fase-8" open>
+          <summary><span class="phase-title"><span class="phase-number">08</span><b>F29, PPM y renta anual</b><span class="pill high">Alta</span></span></summary>
+          <div class="phase-body">
+            <p>La suite cubre IVA débito y crédito, remanente, retenciones, renta anual y la consulta MCP. La pantalla entrega estimaciones.</p>
+            <h3>La configuración actual recalcula estimaciones históricas</h3>
+            <p>Con la misma venta de $119.000, cambiar el PPM de 0,25 % a 0,5 % movió el cálculo del período de $250 a $500. La renta anual también usa el régimen y la tasa de IDPC actuales. Si se requiere reproducir cierres, conviene guardar tasas con vigencia o fijar el resultado al cerrar cada período.</p>
+            <small class="ref">PPM confirmado en Node; IDPC revisado en código · src/finance.js:338–386 y :399–423.</small>
+            <h3>Los valores iniciales necesitan confirmación por régimen y período</h3>
+            <p>El proyecto ofrece un PPM inicial de 0,25 % para Pro Pyme General. El SII distingue tasas según ingresos. Conviene revisar los valores con los que parte cada taller y dejar visible el período al que corresponden.</p>
+            <small class="ref">Fuentes · src/chile.js:37–41 y <a href="https://www.sii.cl/preguntas_frecuentes/declaracion_renta/001_140_0695.htm" target="_blank" rel="noopener">SII, tasas de PPM</a>.</small>
+          </div>
+        </details>
+
+        <details class="phase" id="fase-9">
+          <summary><span class="phase-title"><span class="phase-number">09</span><b>Datos de ejemplo y documentación</b><span class="pill medium">Desactualizada</span></span></summary>
+          <div class="phase-body">
+            <p>La carga de ejemplo incluye gastos, honorarios y sueldos para el mes actual y el anterior. El README explica el arranque y el respaldo de la carpeta SQLite local.</p>
+            <h3>La nota de traspaso apunta al paso equivocado</h3>
+            <p><code>HANDOFF-CHILE.md</code> dice retomar en 4.1. El plan y el historial tienen esa tarea y las siguientes hasta 10.1 completadas. Conviene actualizar la nota de traspaso una vez acordado qué se aborda antes de publicar.</p>
+            <small class="ref">Contraste documental · HANDOFF-CHILE.md, PLAN-CHILE.md y git log.</small>
+          </div>
+        </details>
+
+        <details class="phase" id="fase-10" open>
+          <summary><span class="phase-title"><span class="phase-number">10</span><b>Cloudflare y publicación</b><span class="pill high">Pendiente</span></span></summary>
+          <div class="phase-body">
+            <p>La suite final pasó en Wrangler local y el empaquetado pasó en simulación. Una corrida anterior se interrumpió en una solicitud con <code>ECONNRESET</code>. El repositorio propio, el Worker de producción y la configuración inicial corresponden a 10.2.</p>
+            <h3>La configuración activa registros que pueden incluir URLs sensibles</h3>
+            <p>La versión revisada habilitaba <code>observability</code>. Cloudflare documenta que sus registros de invocación pueden incluir la URL solicitada. Fixsum usa identificadores privados para seguimiento y admite autenticación MCP en la URL. La configuración actual desactiva la captura de observabilidad.</p>
+            <small class="ref">Riesgo verificado por configuración y documentación · wrangler.jsonc:30 y <a href="https://developers.cloudflare.com/workers/observability/logs/workers-logs/" target="_blank" rel="noopener">Cloudflare Workers Logs</a>.</small>
+            <h3>Queda por validar la operación en la cuenta del taller</h3>
+            <p>La verificación de producción debe incluir el acceso inicial con <code>SETUP_CODE</code>, las URLs públicas de seguimiento y un procedimiento de respaldo y recuperación. El plan indica que el SQLite local queda separado del almacenamiento del Worker.</p>
+            <small class="ref">Fuentes · PLAN-CHILE.md §§ 10.1 y 10.2, README.md.</small>
+          </div>
+        </details>
+      </section>
+
+      <section id="apariencia" aria-labelledby="apariencia-titulo">
+        <div class="section-head"><h2 id="apariencia-titulo">Logo y apariencia</h2><p>Un teléfono con un pulso de diagnóstico. El selector recuerda tu elección en el navegador.</p></div>
+        <div class="logos">
+          <div class="logo-card">
+            <span class="pill">Claro</span>
+            <div class="logo-sample"><img src="../public/logo-light.svg" alt="Teléfono con pulso verde" width="64" height="64"><b>Fixsum</b></div>
+            <p>Blanco, azul marino y verde medio.</p>
+            <a href="../public/logo-light.svg" download>Descargar SVG claro</a>
+          </div>
+          <div class="logo-card dark">
+            <span class="pill">Oscuro</span>
+            <div class="logo-sample"><img src="../public/logo-dark.svg" alt="Teléfono con pulso menta" width="64" height="64"><b>Fixsum</b></div>
+            <p>Grafito azulado, blanco frío y menta.</p>
+            <a href="../public/logo-dark.svg" download>Descargar SVG oscuro</a>
+          </div>
+        </div>
+      </section>
+      <footer>Revisión local con datos de ejemplo · Los hallazgos quedan abiertos para revisión conjunta.</footer>
+    </main>
+  </div>
+</body>
+</html>

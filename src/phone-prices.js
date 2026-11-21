@@ -1,0 +1,51 @@
+// Editable examples in Chilean pesos for the complete service, excluding
+// storage or color variants. The shop supplies its own warranty and stock.
+const [incell, oled, lcd, original, compatible] = ['Incell alternativo', 'OLED alternativo', 'LCD alternativo', 'Original', 'Alternativa compatible'];
+const phones = [
+  ['Apple', 'iPhone SE (2.ª generación)', [[lcd, 39990], [original, 74990]], [[compatible, 29990], [original, 49990]], 39990],
+  ['Apple', 'iPhone XR', [[incell, 47990], [original, 89990]], [[compatible, 34990], [original, 59990]], 44990],
+  ['Apple', 'iPhone 11', [[incell, 49990], [original, 99990]], [[compatible, 39990], [original, 64990]], 44990],
+  ['Apple', 'iPhone 11 Pro', [[incell, 54990], [oled, 84990], [original, 119990]], [[compatible, 39990], [original, 64990]], 49990],
+  ['Apple', 'iPhone 12', [[incell, 59990], [oled, 89990], [original, 139990]], [[compatible, 44990], [original, 69990]], 49990],
+  ['Apple', 'iPhone 12 Pro Max', [[incell, 69990], [oled, 109990], [original, 169990]], [[compatible, 49990], [original, 74990]], 59990],
+  ['Apple', 'iPhone 13 mini', [[oled, 105990], [original, 149990]], [[compatible, 47990], [original, 74990]], 54990],
+  ['Apple', 'iPhone 13', [[incell, 69990], [oled, 99990], [original, 149990]], [[compatible, 49990], [original, 79990]], 54990, 59990],
+  ['Apple', 'iPhone 13 Pro', [[oled, 134990], [original, 199990]], [[compatible, 54990], [original, 84990]], 59990, 69990],
+  ['Apple', 'iPhone 13 Pro Max', [[oled, 154990], [original, 229990]], [[compatible, 59990], [original, 89990]], 64990],
+  ['Apple', 'iPhone 14', [[oled, 119990], [original, 179990]], [[compatible, 54990], [original, 84990]], 59990, 64990],
+  ['Apple', 'iPhone 14 Pro', [[oled, 169990], [original, 249990]], [[compatible, 59990], [original, 89990]], 64990],
+  ['Apple', 'iPhone 15', [[oled, 139990], [original, 209990]], [[compatible, 59990], [original, 89990]], 64990, 69990],
+  ['Apple', 'iPhone 15 Pro', [[oled, 189990], [original, 289990]], [[compatible, 64990], [original, 99990]], 74990],
+  ['Apple', 'iPhone 16', [[oled, 169990], [original, 239990]], [[compatible, 64990], [original, 99990]], 74990],
+  ['Samsung', 'Galaxy A14', [[lcd, 39990], [original, 69990]], [[compatible, 29990], [original, 44990]], 29990],
+  ['Samsung', 'Galaxy A15', [[incell, 44990], [oled, 64990], [original, 94990]], [[compatible, 32990], [original, 49990]], 32990],
+  ['Samsung', 'Galaxy A15 5G', [[oled, 69990], [original, 94990]], [[compatible, 32990], [original, 49990]], 34990],
+  ['Samsung', 'Galaxy A16', [[oled, 69990], [original, 99990]], [[compatible, 34990], [original, 49990]], 34990],
+  ['Samsung', 'Galaxy A32', [[incell, 44990], [oled, 65990], [original, 94990]], [[compatible, 31990], [original, 47990]], 34990],
+  ['Samsung', 'Galaxy A52s 5G', [[oled, 77990], [original, 109990]], [[compatible, 36990], [original, 54990]], 39990],
+  ['Samsung', 'Galaxy A54 5G', [[oled, 89990], [original, 119990]], [[compatible, 39990], [original, 59990]], 42990],
+  ['Samsung', 'Galaxy A55 5G', [[oled, 94990], [original, 125990]], [[compatible, 42990], [original, 64990]], 44990, 47990],
+  ['Samsung', 'Galaxy S23', [[oled, 129990], [original, 189990]], [[compatible, 49990], [original, 74990]], 49990, 54990],
+  ['Samsung', 'Galaxy S24', [[oled, 144990], [original, 209990]], [[compatible, 54990], [original, 79990]], 54990],
+  ['Xiaomi', 'Redmi Note 11', [[incell, 42990], [oled, 64990]], [[compatible, 32990]], 34990],
+  ['Xiaomi', 'Redmi Note 12', [[incell, 44990], [oled, 69990]], [[compatible, 34990]], 34990],
+  ['Xiaomi', 'Redmi Note 13', [[oled, 74990], [original, 109990]], [[compatible, 36990]], 37990],
+  ['Xiaomi', 'Redmi Note 13 Pro+ 5G', [[oled, 114990], [original, 154990]], [[compatible, 44990]], 47990],
+  ['Xiaomi', 'POCO X6 Pro', [[oled, 99990], [original, 139990]], [[compatible, 44990]], 44990],
+  ['Motorola', 'Moto G32', [[lcd, 39990], [original, 64990]], [[compatible, 29990]], 29990],
+  ['Motorola', 'Moto G54 5G', [[lcd, 45990], [original, 74990]], [[compatible, 34990]], 34990],
+  ['Motorola', 'Moto G84 5G', [[oled, 77990], [original, 109990]], [[compatible, 39990]], 39990],
+  ['Huawei', 'P30 Lite', [[lcd, 39990], [original, 67990]], [[compatible, 32990]], 33990],
+  ['Huawei', 'nova Y90', [[lcd, 44990], [original, 73990]], [[compatible, 34990]], 34990],
+  ['LG', 'K52', [[lcd, 39990]], [[compatible, 29990]], 29990],
+  ['Sony', 'Xperia 10 V', [[oled, 109990], [original, 154990]], [[compatible, 47990]], 44990],
+  ['Asus', 'ROG Phone 6', [[oled, 129990], [original, 189990]], [[compatible, 54990]], 49990],
+];
+
+module.exports = phones.flatMap(([brand, model, screens, batteries, port, back]) => [
+  ['Cambio de pantalla', screens, 90],
+  ['Cambio de batería', batteries, 60],
+  ['Puerto de carga', [[compatible, port]], 90],
+  ['Tapa trasera', back ? [[compatible, back]] : [], 90],
+].flatMap(([repair, variants, minutes]) =>
+  variants.map(([variant, price]) => ({ brand, model, repair, variant, price, minutes }))));
