@@ -4,18 +4,22 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
-const { randomBytes } = require('node:crypto');
+const { createHmac, randomBytes } = require('node:crypto');
 const { setDriver, migrate } = require('./src/db');
 const { nodeDriver, shopDatabaseFile } = require('./src/drivers/node');
 
-const demo = process.argv.includes('--demo');
+const demo = process.env.FIXSUM_DEMO === '1' || process.argv.includes('--demo');
+const demoStorage = demo && process.env.FIXSUM_DEMO_STATE === 'blob'
+  ? require('./src/demo-storage').createDemoStorage() : null;
 if (demo) {
-  process.env.SESSION_SECRET = randomBytes(32).toString('hex');
+  process.env.SESSION_SECRET = demoStorage
+    ? createHmac('sha256', process.env.BLOB_READ_WRITE_TOKEN).update('fixsum-demo-session-v1').digest('hex')
+    : randomBytes(32).toString('hex');
   delete process.env.DEVICE_PASSCODE_KEYS;
 }
 const { handle } = require('./src/app');
 const notify = require('./src/notify');
-const requestHandler = demo ? require('./src/demo').createDemoHandler(handle) : handle;
+const requestHandler = demo ? require('./src/demo').createDemoHandler(handle, demoStorage) : handle;
 if (!demo) {
   const dataDir = process.env.DATA_DIR || path.join(__dirname, 'data');
   setDriver(nodeDriver(shopDatabaseFile(dataDir)));

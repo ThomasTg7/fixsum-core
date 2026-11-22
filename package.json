@@ -17,6 +17,7 @@
   "dependencies": {
     "@cfworker/json-schema": "^4.1.4",
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@vercel/blob": "^2.9.0",
     "nodemailer": "^10.3.1",
     "zod": "^4.6.7"
   },
@@ -35,5 +36,10 @@
   ],
   "devDependencies": {
     "wrangler": "^4.156.2"
+  },
+  "overrides": {
+    "@vercel/cli-config": {
+      "zod": "$zod"
+    }
   }
 }

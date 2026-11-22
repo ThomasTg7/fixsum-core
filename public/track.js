@@ -81,7 +81,10 @@ async function loadTracking() {
   const retrying = document.activeElement?.id === 'tracking-retry';
   tracking.setAttribute('aria-busy', 'true');
   try {
-    const response = await fetch('/api/track/' + encodeURIComponent(code), { credentials: 'same-origin', signal: AbortSignal.timeout(10000) });
+    const endpoint = new URL('/api/track/' + encodeURIComponent(code), location.origin);
+    const grant = new URLSearchParams(location.search).get('demo');
+    if (grant) endpoint.searchParams.set('demo', grant);
+    const response = await fetch(endpoint.pathname + endpoint.search, { credentials: 'same-origin', signal: AbortSignal.timeout(10000) });
     if (response.status === 404 || response.status === 410) {
       tracking.innerHTML = '<section class="track-card track-message track-enter" role="status"><h1>Enlace sin vigencia</h1><p>Revisa el enlace o pídele uno nuevo al taller.</p><a href="/privacidad">Aviso de privacidad</a></section>';
       return;

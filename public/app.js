@@ -91,6 +91,16 @@ const POST = (u, b = {}) => api('POST', u, b);
 const PUT = (u, b = {}) => api('PUT', u, b);
 const DEL = (u) => api('DELETE', u);
 
+async function copyLink(url, title) {
+  try {
+    await navigator.clipboard.writeText(url);
+    toast('Enlace copiado');
+  } catch {
+    const dialog = modal(`<h2>${esc(title)}</h2>${field('Copia este enlace para compartirlo', inp('share_url', url, 'readonly autofocus'))}`);
+    $('input', dialog).select();
+  }
+}
+
 function noticeMarkup() {
   return `<div class="notice" hidden>
     <span class="notice-icon" aria-hidden="true"></span>
@@ -894,6 +904,7 @@ async function pageTicket(el, id) {
   const [t, users, notifications] = await Promise.all([GET('/tickets/' + id), GET('/users'), GET(`/tickets/${id}/notifications`)]);
   if (!el.isConnected) return;
   const trackUrl = !t.tracking_revoked_at && Date.parse(t.tracking_expires_at) > Date.now() ? `${S.public_url ? S.public_url.replace(/\/$/, '') : location.origin}/track/${t.tracking_code}` : '';
+  const shareUrl = trackUrl && t.demo_tracking_grant ? trackUrl + '?demo=' + encodeURIComponent(t.demo_tracking_grant) : trackUrl;
   const chk = (obj) => Object.keys(obj).length ? Object.entries(obj).map(([k, v]) => `<span class="pill ${v ? 'ok' : 'bad'}">${v ? '✓' : '✗'} ${esc(k)}</span>`).join(' ') : '<span class="muted">Sin registro</span>';
   el.innerHTML = `<a class="back-link" href="#/tickets">${icon('back')}Órdenes de trabajo</a>` + pageTop(`${esc(t.number)}`, `
       <button class="btn" id="plabel">Imprimir etiqueta</button><button class="btn" id="preceipt">Imprimir comprobante</button>
@@ -931,7 +942,7 @@ async function pageTicket(el, id) {
       <button class="btn sm primary" data-receipt-retry hidden>Reintentar registro del abono</button>
       <div class="small muted" style="margin-top:6px">Los abonos se aplican automáticamente al crear la venta.</div></div>
     <div class="card"><h2>Cliente</h2><a href="#/customers/${t.customer_id}"><b>${esc(t.customer_name)}</b></a><div class="muted">${esc(t.customer_phone)}<br>${esc(t.customer_email)}</div>
-      <div class="hr"></div><h3>Enlace de seguimiento</h3>${trackUrl ? `<div class="code">${esc(trackUrl)}</div><p>Vence ${dt(t.tracking_expires_at)}</p><button class="btn sm" id="copy">Copiar</button> <a class="btn sm" target="_blank" href="${esc(trackUrl)}">Abrir</a>` : '<p>Enlace sin vigencia.</p>'} ${isRole('manager') ? `<button class="btn sm" data-track="renew">Renovar enlace</button> ${trackUrl ? '<button class="btn sm" data-track="revoke">Revocar enlace</button>' : ''}` : ''}</div>
+      <div class="hr"></div><h3>Enlace de seguimiento</h3>${trackUrl ? `<div class="code">${esc(shareUrl)}</div><p>Vence ${dt(t.tracking_expires_at)}</p><button class="btn sm" id="copy">Copiar</button> <a class="btn sm" target="_blank" rel="noopener noreferrer" href="${esc(shareUrl)}">Abrir</a>` : '<p>Enlace sin vigencia.</p>'} ${isRole('manager') ? `<button class="btn sm" data-track="renew">Renovar enlace</button> ${trackUrl ? '<button class="btn sm" data-track="revoke">Revocar enlace</button>' : ''}` : ''}</div>
     <div class="card"><h2>Condiciones y firma</h2>${t.signature ? `<img class="sig-img" src="${esc(t.signature)}" alt="Firma"><div class="small muted">Aceptado ${dt(t.terms_accepted_at)}</div><p>${esc(t.accepted_terms ?? 'Esta firma antigua no tiene una copia verificable de las condiciones aceptadas.')}</p><button class="btn" id="sign">Capturar nueva firma</button>` : `<p class="small muted">${esc(S.terms)}</p><button class="btn" id="sign">Capturar firma</button>`}</div>
     ${notifications.length ? `<div class="card"><h2>Avisos</h2><ul>${notifications.map((n) => `<li>${dt(n.created_at)} · ${esc({ email: 'Correo', sms: 'SMS', webhook: 'Webhook de aviso', integration: 'Webhook de integración' }[n.channel])} · ${n.state === 'accepted' ? 'Aceptado por el proveedor' : n.state === 'failed' ? 'Falló' : 'Pendiente'}${n.error ? ` · ${esc(n.error)}` : ''}${n.state === 'failed' && isRole('manager') ? ` <button class="btn sm" data-retry-notice="${esc(n.id)}">Reintentar aviso</button>` : ''}</li>`).join('')}</ul></div>` : ''}
     <div class="card small muted">Creada ${dt(t.created_at)}<br>Actualizada ${dt(t.updated_at)}<br>Garantía de ${esc(t.warranty_days)} días</div>
@@ -954,7 +965,7 @@ async function pageTicket(el, id) {
   $('[name=due_date]', el).onchange = upd((value) => ({ due_date: value }));
   $('#nf').onsubmit = act(async (e) => { await POST(`/tickets/${t.id}/notes`, form(e.target)); await reload(); });
   $$('[data-track]', el).forEach((button) => button.onclick = act(async () => { if (!confirm('¿Cambiar la vigencia del enlace actual?')) return; await POST('/tickets/' + t.id + '/tracking', { action: button.dataset.track }); await reload(); }));
-  if ($('#copy')) $('#copy').onclick = () => navigator.clipboard.writeText(trackUrl).then(() => toast('Enlace copiado'));
+  if ($('#copy')) $('#copy').onclick = act(() => copyLink(shareUrl, 'Enlace de seguimiento'));
   $$('[data-rm]', el).forEach((b) => (b.onclick = act(async () => { await DEL(`/tickets/${t.id}/items/${b.dataset.rm}`); reload(); })));
   if ($('#inv')) $('#inv').onclick = act(async () => {
     const preview = await GET(`/tickets/${t.id}/invoice-preview`);
@@ -1015,7 +1026,7 @@ async function pageTicket(el, id) {
   $$('[data-dep]', el).forEach((b) => (b.onclick = act(async () => { if (!confirm('¿Quitar el abono? Hazlo solo si ya devolviste el dinero.')) return; await DEL(`/tickets/${t.id}/deposits/${b.dataset.dep}`); reload(); })));
   if ($('#sign')) $('#sign').onclick = () => signaturePad(async (dataUrl) => { await PUT('/tickets/' + t.id, { signature: dataUrl, accepted_terms: S.terms }); reload(); });
   $('#plabel').onclick = () => printHTML(ticketLabel(t), 'label');
-  $('#preceipt').onclick = () => printHTML(ticketReceipt(t, trackUrl));
+  $('#preceipt').onclick = () => printHTML(ticketReceipt(t, shareUrl));
 }
 function ticketLabel(t) {
   return `<div style="font-family:monospace;padding:4mm"><div style="font-size:20px;font-weight:700">${esc(t.number)}</div><div>${esc(t.customer_name)} ${esc(t.customer_phone)}</div><div>${esc(t.brand)} ${esc(t.model)}</div><div>${esc((t.issue || '').slice(0, 60))}</div><div>Entrega estimada: ${d(t.due_date)}</div></div>`;
@@ -1409,14 +1420,7 @@ async function pagePrices(el) {
     }
   }
   search.oninput = () => draw();
-  $('#copy-quote', el).onclick = act(async () => {
-    const url = new URL('/cotizar', S.public_url || location.origin).href;
-    if (navigator.clipboard) {
-      try { await navigator.clipboard.writeText(url); toast('Enlace copiado'); return; } catch {}
-    }
-    const m = modal(`<h2>Enlace del cotizador</h2>${field('Copia este enlace para compartirlo', inp('quote_url', url, 'readonly autofocus'))}`);
-    $('input', m).select();
-  });
+  $('#copy-quote', el).onclick = act(() => copyLink(new URL('/cotizar', S.public_url || location.origin).href, 'Enlace del cotizador'));
   if (manage) {
     $('#new', el).onclick = act(() => editPrice(null));
     $('#sample-prices', el).onclick = () => {

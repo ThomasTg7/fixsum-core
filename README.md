@@ -28,6 +28,8 @@ docker compose -f compose.mvp.yml up --build -d
 
 El servicio escucha en el puerto 3100 de la máquina y mantiene los datos de prueba en memoria. Para compartirlo, configura un dominio HTTPS en un proxy inverso hacia ese puerto. Activa `FIXSUM_DEMO_TRUST_PROXY=1` cuando el proxy sea el único punto de entrada y configure los encabezados reenviados. Define `FIXSUM_CONTACT_EMAIL` para que el formulario pueda abrir el correo del visitante con la consulta preparada.
 
+En Vercel, ejecuta la demo con `FIXSUM_DEMO=1`, `FIXSUM_DEMO_STATE=blob` y `TRUST_PROXY=1`. Usa un almacén privado de Vercel Blob conectado al proyecto para que los navegadores conserven su sesión aunque las solicitudes lleguen a instancias distintas. Los datos de prueba dejan de estar accesibles a los 30 minutos y el sistema retira las sesiones vencidas al iniciar nuevas sesiones.
+
 ## Instalar el sistema de taller
 
 Necesitas Node.js 22.5 o superior y npm. Ejecuta estos comandos desde la carpeta del repositorio.

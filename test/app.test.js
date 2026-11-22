@@ -1815,7 +1815,7 @@ test('seguimiento: la caída temporal ofrece reintento y el enlace revocado tien
   let next = () => Promise.reject(Error('Red ficticia interrumpida'));
   const evaluate = runInNewContext(js.replace(/\nloadTracking\(\);\s*$/, '\nloadTracking;'), {
     document: { getElementById: (id) => controls[id], activeElement: null },
-    AbortSignal, location: { pathname: '/track/ficticio' }, themeControl: () => '', fetch: () => next(),
+    AbortSignal, URL, URLSearchParams, location: { pathname: '/track/ficticio', origin: base, search: '' }, themeControl: () => '', fetch: () => next(),
   });
   await evaluate();
   assert.match(controls.tracking.innerHTML, /temporalmente indisponible/);
@@ -1928,6 +1928,11 @@ test('demo: portada de planes, vitrina y orden aislada por navegador', () => {
       const another = await second('/demo/orden');
       assert.equal(JSON.parse((await second('/api' + another.headers.location)).data).status, 'En reparación');
       assert.equal((await second(publicUrl)).status, 404);
+      const details = JSON.parse((await first('/api/tickets/' + sameOrder.id)).data);
+      const shared = publicUrl + '?demo=' + details.demo_tracking_grant;
+      assert.equal(JSON.parse((await second(shared)).data).status, 'Listo para retiro');
+      assert.equal((await second(publicUrl + '?demo=invalido')).status, 404);
+      assert.equal((await second('/api/tickets/' + sameOrder.id + '?demo=' + details.demo_tracking_grant)).status, 401);
       const options = JSON.parse((await second('/api/quotes/phones')).data).prices;
       assert.ok(options.filter((p) => p.model === 'iPhone 13' && p.repair === 'Cambio de pantalla').length > 1);
       assert.equal((await first('/mcp')).status, 404);
@@ -1974,4 +1979,84 @@ test('chile: datos de ejemplo de finanzas', () => {
       date.setUTCMonth(date.getUTCMonth() - 1);
     }
   `], { cwd: path.resolve(__dirname, '..') });
+});
+test('demo: una segunda instancia conserva el taller, el acceso y el seguimiento', () => {
+  const { execFileSync } = require('node:child_process');
+  execFileSync(process.execPath, ['--no-warnings', '-e', `
+    const assert = require('node:assert/strict');
+    const { createDemoHandler } = require('./src/demo');
+    const { createDemoStorage } = require('./src/demo-storage');
+    const { handle } = require('./src/app');
+    process.env.SESSION_SECRET = 'clave-de-prueba-compartida-entre-instancias';
+    const files = new Map();
+    let revision = 0;
+    class BlobPreconditionFailedError extends Error {}
+    const blobs = {
+      BlobPreconditionFailedError,
+      async list() {
+        return { blobs: [...files.keys()].map(pathname => ({ pathname })), hasMore: false };
+      },
+      async get(path, options) {
+        assert.equal(options.useCache, false);
+        assert.equal(options.headers['Accept-Encoding'], 'identity');
+        const file = files.get(path);
+        return file && { blob: { etag: file.etag }, stream: new Response(file.body).body };
+      },
+      async put(path, body, options) {
+        assert.equal(options.access, 'private');
+        const file = files.get(path);
+        if (file && options.ifMatch !== file.etag) {
+          throw new BlobPreconditionFailedError('Revisión obsoleta');
+        }
+        files.set(path, { body, etag: String(++revision) });
+      },
+      async del(paths) {
+        for (const path of paths) files.delete(path);
+      },
+    };
+    const origin = 'https://demo.example.invalid';
+    const asset = () => new Response('taller');
+    const store = createDemoStorage(blobs);
+    let handler = createDemoHandler(handle, store);
+    let cookie = '';
+    async function request(path, method = 'GET', body, sendCookie = true) {
+      const response = await handler(new Request(origin + path, {
+        method, headers: { Origin: origin, Cookie: sendCookie ? cookie : '' }, body: JSON.stringify(body),
+      }), asset);
+      const setCookie = response.headers.getSetCookie();
+      if (setCookie.length === 2) cookie = setCookie.map(value => value.split(';')[0]).join('; ');
+      return response;
+    }
+    (async () => {
+      assert.equal((await request('/demo/entrar', 'POST')).status, 303);
+      const first = (await request('/demo/orden')).headers.get('location');
+      const tickets = await (await request('/api/tickets')).json();
+      const sample = tickets.find(ticket => '/track/' + ticket.tracking_code === first);
+      const ticketPath = '/api/tickets/' + sample.id;
+      assert.equal((await request(ticketPath, 'PUT', { status: 'Listo para retiro' })).status, 200);
+      const ticket = await (await request(ticketPath)).json();
+      handler = createDemoHandler(handle, createDemoStorage(blobs));
+      assert.equal((await request('/taller')).status, 200);
+      assert.equal((await request('/api/me')).status, 200);
+      const tracking = '/api' + first;
+      assert.equal((await request(tracking, 'GET', undefined, false)).status, 404);
+      const shared = await request(tracking + '?demo=' + ticket.demo_tracking_grant, 'GET', undefined, false);
+      assert.equal((await shared.json()).status, 'Listo para retiro');
+      assert.equal(revision, 2, 'Las lecturas no escriben el snapshot de la demo');
+      const token = cookie.match(/fixsum_demo_visitor=([^;]+)/)[1];
+      const firstRevision = await store.open(token);
+      const staleRevision = await store.open(token);
+      try {
+        firstRevision.driver.run('UPDATE tickets SET status = ? WHERE id = ?', ['En diagnóstico', sample.id]);
+        staleRevision.driver.run('UPDATE tickets SET status = ? WHERE id = ?', ['Entregado', sample.id]);
+        await firstRevision.saveChanges();
+        await assert.rejects(staleRevision.saveChanges(), { code: 'DEMO_WRITE_CONFLICT' });
+        const saved = await request(tracking + '?demo=' + ticket.demo_tracking_grant, 'GET', undefined, false);
+        assert.equal((await saved.json()).status, 'En diagnóstico');
+      } finally {
+        firstRevision.close();
+        staleRevision.close();
+      }
+    })().catch(error => { console.error(error); process.exitCode = 1; });
+  `], { stdio: 'inherit' });
 });
