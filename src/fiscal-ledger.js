@@ -10,6 +10,7 @@ const ledgerKinds = ['pago_proveedor', 'devolucion_venta', 'ppm_pagado', 'ajuste
 
 function movement(data, actor) {
   const { kind, date, amount, invoice_id = null, expense_id = null } = data;
+  const paymentMethod = data.payment_method ?? null;
   const reference = String(data.reference ?? '').trim().slice(0, 180);
   const period = data.tax_period || (kind === 'ppm_pagado' ? String(date).slice(0, 7) : null);
   if (!ledgerKinds.includes(kind) || !dateOK(date) || !reference || !Number.isSafeInteger(amount) ||
@@ -19,6 +20,9 @@ function movement(data, actor) {
   }
   const expensePayment = kind === 'pago_proveedor';
   const refund = kind === 'devolucion_venta';
+  if (paymentMethod !== null && (!refund || !['cash', 'card', 'transfer', 'other'].includes(paymentMethod))) {
+    throw new AppError('Selecciona un medio válido para la devolución');
+  }
   if (expensePayment !== positive(expense_id) || refund !== positive(invoice_id) ||
       (!expensePayment && expense_id !== null) || (!refund && invoice_id !== null)) throw new AppError('Selecciona el registro asociado al movimiento');
   return tx(() => {
@@ -26,7 +30,7 @@ function movement(data, actor) {
     const previous = get('SELECT * FROM fiscal_movements WHERE kind = ? AND reference = ?', kind, key);
     if (previous) {
       if (previous.date === date && previous.amount === amount && previous.invoice_id === invoice_id && previous.expense_id === expense_id &&
-          previous.tax_period === period && previous.evidence === reference) return previous;
+          previous.tax_period === period && previous.evidence === reference && previous.payment_method === paymentMethod) return previous;
       throw new AppError('Ese respaldo o período ya tiene un movimiento distinto', 409);
     }
     const paid = (column, id, type) => get(`SELECT COALESCE(SUM(amount), 0) AS amount FROM fiscal_movements WHERE ${column} = ? AND kind = ?`, id, type).amount;
@@ -39,8 +43,8 @@ function movement(data, actor) {
       const cash = get("SELECT COALESCE(SUM(amount),0) AS amount FROM payments WHERE invoice_id = ? AND deposit_id IS NULL AND method <> 'store_credit'", invoice_id).amount;
       if (!sale || amount + paid('invoice_id', invoice_id, kind) > cash) throw new AppError('La devolución supera el dinero cobrado por la venta anulada');
     }
-    const id = Number(run('INSERT INTO fiscal_movements (kind,date,amount,invoice_id,expense_id,reference,user_id,tax_period,evidence) VALUES (?,?,?,?,?,?,?,?,?)',
-      kind, date, amount, invoice_id, expense_id, key, actor.id, period, reference).lastInsertRowid);
+    const id = Number(run('INSERT INTO fiscal_movements (kind,date,amount,invoice_id,expense_id,reference,user_id,tax_period,evidence,payment_method) VALUES (?,?,?,?,?,?,?,?,?,?)',
+      kind, date, amount, invoice_id, expense_id, key, actor.id, period, reference, paymentMethod).lastInsertRowid);
     audit(actor.name, 'fiscal.movement', { id, reference });
     return get('SELECT * FROM fiscal_movements WHERE id = ?', id);
   });
@@ -118,17 +122,40 @@ function close(period, data, actor) {
     return { id, summary };
   });
 }
-function cash(from, to, tz) {
+function cash(from, to, tz, { detail = false } = {}) {
   const day = (column) => localDay(column, tz);
-  const rows = all(`SELECT * FROM (
-    SELECT 'cobro' AS kind, ${day('created_at')} AS date, amount, id AS ref, invoice_id FROM payments WHERE deposit_id IS NULL AND method <> 'store_credit'
-    UNION ALL SELECT 'abono', ${day('created_at')}, amount, id, invoice_id FROM ticket_deposits
-    UNION ALL SELECT 'devolucion_abono', ${day('refunded_at')}, -amount, id, invoice_id FROM ticket_deposits WHERE refunded_at IS NOT NULL
-    UNION ALL SELECT kind, date, -amount, id, invoice_id FROM fiscal_movements WHERE kind IN ('pago_proveedor','devolucion_venta','pago_honorario','pago_sueldo','ppm_pagado')
-  ) WHERE date BETWEEN ? AND ? ORDER BY date, kind, ref`, from, to);
-  const received = money(rows.reduce((sum, row) => sum + Math.max(0, row.amount), 0));
-  const paid = money(rows.reduce((sum, row) => sum - Math.min(0, row.amount), 0));
-  return { received, paid, balance: received - paid, rows };
+  const summary = `SELECT method, SUM(MAX(amount, 0)) AS received, SUM(-MIN(amount, 0)) AS paid
+    FROM movements GROUP BY method ORDER BY method`;
+  const entries = 'SELECT kind, date, amount, ref, invoice_id FROM movements ORDER BY date, kind, ref';
+  // Bound the indexed UTC timestamps first and use the shop day for the exact cut.
+  const rows = all(`WITH bounds AS (
+    SELECT ? AS first_day, ? AS last_day, date(?, '-1 day') AS utc_start, date(?, '+2 days') AS utc_end
+  ), movements AS (
+    SELECT 'cobro' AS kind, ${day('created_at')} AS date, amount, id AS ref, invoice_id, method
+    FROM bounds CROSS JOIN payments
+    WHERE deposit_id IS NULL AND method <> 'store_credit'
+      AND created_at >= utc_start AND created_at < utc_end AND date BETWEEN first_day AND last_day
+    UNION ALL SELECT 'abono', ${day('created_at')} AS date, amount, id, invoice_id, method FROM bounds CROSS JOIN ticket_deposits
+    WHERE created_at >= utc_start AND created_at < utc_end AND date BETWEEN first_day AND last_day
+    UNION ALL SELECT 'devolucion_abono', ${day('refunded_at')} AS date, -amount, id, invoice_id, method FROM bounds CROSS JOIN ticket_deposits
+    WHERE refunded_at IS NOT NULL AND refunded_at >= utc_start AND refunded_at < utc_end
+      AND date BETWEEN first_day AND last_day
+    UNION ALL SELECT kind, date, -amount, id, invoice_id,
+      CASE WHEN kind = 'devolucion_venta' THEN COALESCE(payment_method, 'unknown') END
+    FROM bounds CROSS JOIN fiscal_movements INDEXED BY idx_fiscal_movements_date WHERE date BETWEEN first_day AND last_day
+      AND kind IN ('pago_proveedor','devolucion_venta','pago_honorario','pago_sueldo','ppm_pagado')
+  ) ${detail ? entries : summary}`, from, to, from, to);
+  if (detail) {
+    const received = money(rows.reduce((sum, row) => sum + Math.max(0, row.amount), 0));
+    const paid = money(rows.reduce((sum, row) => sum - Math.min(0, row.amount), 0));
+    return { received, paid, balance: received - paid, rows };
+  }
+  const received = money(rows.reduce((sum, row) => sum + row.received, 0));
+  const paid = money(rows.reduce((sum, row) => sum + row.paid, 0));
+  const byMethod = rows.filter((row) => row.method !== null).map(({ method, received, paid }) => ({
+    method, amount: money(received), refunded: money(paid), net: money(received - paid),
+  }));
+  return { received, paid, balance: received - paid, byMethod };
 }
 
 function receivedNet(from, to, tz) {

@@ -289,6 +289,30 @@ const MIGRATIONS = [
     PRIMARY KEY (actor, operation_id)
   );
   `,
+  `
+  CREATE TABLE receipt_operations (
+    actor TEXT NOT NULL,
+    operation_id TEXT NOT NULL,
+    request_hash TEXT NOT NULL,
+    ticket_id INTEGER REFERENCES tickets(id),
+    invoice_id INTEGER REFERENCES invoices(id),
+    CHECK ((ticket_id IS NULL) <> (invoice_id IS NULL)),
+    PRIMARY KEY (actor, operation_id)
+  );
+  `,
+  `
+  ALTER TABLE invoices ADD COLUMN stock_moves_linked INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE stock_moves ADD COLUMN invoice_id INTEGER REFERENCES invoices(id);
+  ALTER TABLE stock_moves ADD COLUMN reverses_move_id INTEGER REFERENCES stock_moves(id);
+  CREATE INDEX idx_stock_moves_sale ON stock_moves(invoice_id) WHERE invoice_id IS NOT NULL;
+  CREATE UNIQUE INDEX idx_stock_moves_reversal ON stock_moves(reverses_move_id) WHERE reverses_move_id IS NOT NULL;
+  CREATE INDEX idx_stock_moves_legacy_sale ON stock_moves(ref) WHERE reason = 'Sale' AND qty < 0 AND invoice_id IS NULL;
+  ALTER TABLE fiscal_movements ADD COLUMN payment_method TEXT
+    CHECK (payment_method IS NULL OR (kind = 'devolucion_venta' AND payment_method IN ('cash','card','transfer','other')));
+  CREATE INDEX idx_payments_cash_date ON payments(created_at) WHERE deposit_id IS NULL AND method <> 'store_credit';
+  CREATE INDEX idx_deposits_cash_date ON ticket_deposits(created_at);
+  CREATE INDEX idx_deposits_refund_date ON ticket_deposits(refunded_at) WHERE refunded_at IS NOT NULL;
+  `,
 ];
 
 function migrate() {

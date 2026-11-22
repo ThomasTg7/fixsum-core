@@ -26,9 +26,11 @@ Para explorar la aplicación, marca **Cargar datos de ejemplo** al configurar un
 
 En Node.js la base de datos SQLite queda en `./data/fixsum.db` en instalaciones nuevas. Las instalaciones existentes siguen abriendo su archivo anterior. Para conservar una copia local, detén el servidor y respalda la carpeta `./data`.
 
-## Probar la vitrina y el taller demo
+## Planes, contacto y taller demo
 
-Ejecuta `npm run demo` y abre [http://127.0.0.1:3100](http://127.0.0.1:3100). Desde la portada puedes cotizar una reparación, ver una orden de ejemplo y entrar al taller como encargado sin credenciales. El taller usa datos ficticios en memoria y cada navegador tiene su propia sesión de 30 minutos.
+Ejecuta `npm run demo` y abre [http://127.0.0.1:3100](http://127.0.0.1:3100). La portada muestra los planes de Fixsum, el formulario de contacto y el acceso al taller de prueba. En `/servicio-tecnico` puedes probar el cotizador de reparaciones. El taller usa datos ficticios en memoria y cada navegador tiene su propia sesión de 30 minutos.
+
+En una instalación regular, la portada comercial está en `/planes` y el acceso habitual del taller queda en `/`. Configura `FIXSUM_CONTACT_EMAIL` en el entorno de Node.js, en el `.env` de Docker o como variable de entorno del Worker. El formulario de `/contacto` prepara un borrador y permite abrirlo en la aplicación de correo del visitante. Si falta el correo de destino, permite revisar y copiar el mensaje. Fixsum no guarda el contenido del formulario.
 
 ## Ejecutar las pruebas
 
@@ -76,6 +78,8 @@ Las llaves nuevas son de solo lectura por defecto. El perfil operativo habilita 
 Las llaves anteriores pasan a solo lectura. Si alguna se usó en una URL, crea una llave nueva con los permisos necesarios, configura el encabezado y revoca la anterior. La compatibilidad temporal para clientes existentes se configura con `MCP_LEGACY_URL_UNTIL` como fecha UTC en formato ISO 8601. Usa un plazo corto y retira esa variable cuando completes el cambio. Las llaves nuevas usan el encabezado.
 
 Las rutas están en [src/api.js](src/api.js). La herramienta MCP `tax_summary` consulta las estimaciones tributarias por mes o año.
+
+Para reintentar un abono de una orden existente o un pago de una venta, envía el mismo `operation_id` y los mismos datos con la misma llave. Las rutas son `POST /api/tickets/:id/deposits` y `POST /api/invoices/:id/payments`. Las herramientas equivalentes son `record_deposit` y `record_payment`. El identificador admite de 16 a 80 caracteres (letras, números, guion o guion bajo). Si un registro ya se guardó, el reintento devuelve la orden o la venta actual sin otro movimiento. Si se reutiliza el identificador para un abono o pago distinto, REST responde con un conflicto y MCP devuelve un error.
 
 ## Claves de equipos y respaldos
 

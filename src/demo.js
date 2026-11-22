@@ -88,7 +88,7 @@ function createDemoHandler(handle) {
       return new Response(null, { status: 303, headers });
     }
     if (path === '/mcp' || path.startsWith('/mcp/')) return new Response(null, { status: 404 });
-    if (path === '/cotizar' || path === '/cotizar/') return Response.redirect(new URL('/#cotizar', url));
+    if (path === '/cotizar' || path === '/cotizar/') return Response.redirect(new URL('/servicio-tecnico#cotizar', url));
     if (!shop && path === '/taller') return Response.redirect(new URL('/#taller-demo', url));
     if (!shop && path.startsWith('/api/track/')) {
       return Response.json({ error: 'Orden de trabajo no encontrada' }, { status: 404, headers: { 'Cache-Control': 'no-store' } });

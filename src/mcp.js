@@ -14,6 +14,7 @@ const pkg = require('../package.json');
 
 const READ = { readOnlyHint: true, openWorldHint: false };
 const WRITE = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
+const operationId = () => z.string().optional().describe('Identificador único de 16 a 80 caracteres (letras, números, guion o guion bajo). Repite el mismo identificador y los mismos datos al reintentar.');
 const toolAreas = {
   find_customers: 'customers', get_customer: 'customers', create_customer: 'customers',
   list_tickets: 'tickets', get_ticket: 'tickets', create_ticket: 'tickets', record_deposit: 'tickets',
@@ -76,26 +77,20 @@ function buildServer(actor) {
       const [, type, num] = match;
       const { area, pick, title } = recordTypes[type];
       if (!canSearch(actor, area)) throw new S.AppError('La llave no tiene permiso para consultar este registro', 403);
-      const fn = { ticket: S.getTicket, customer: S.getCustomer, item: S.getItem, invoice: S.getInvoice }[type];
-      const data = type === 'customer' ? customerForApi(Number(num)) : fn(Number(num));
+      const fn = { ticket: S.getTicket, customer: (id) => S.getCustomer(id, actor), item: S.getItem, invoice: S.getInvoice }[type];
+      const data = fn(Number(num));
       return { id, title: title(data), text: JSON.stringify(pick(data)), metadata: { type } };
     });
 
   // ---- customers
-  function customerForApi(id) {
-    const customer = S.getCustomer(id);
-    if (!canSearch(actor, 'tickets')) delete customer.tickets;
-    if (!canSearch(actor, 'sales')) delete customer.invoices;
-    return customer;
-  }
   tool('find_customers', 'Buscar clientes', 'Busca clientes por nombre, teléfono, correo, empresa o RUT.',
     { query: z.string().default('') }, READ, ({ query }) => S.searchCustomers({ q: query, limit: 25 }));
   tool('get_customer', 'Consultar cliente', 'Muestra la ficha del cliente con sus órdenes de trabajo y ventas.',
-    { customer_id: z.number().int() }, READ, ({ customer_id }) => customerForApi(customer_id));
+    { customer_id: z.number().int() }, READ, ({ customer_id }) => S.getCustomer(customer_id, actor));
   tool('create_customer', 'Crear cliente', 'Agrega un cliente.',
     { first_name: z.string(), last_name: z.string().optional(), phone: z.string().optional(), email: z.string().optional(),
       company: z.string().optional(), address: z.string().optional(), rut: z.string().optional(), giro: z.string().optional(), notes: z.string().optional() },
-    WRITE, (a) => S.saveCustomer(a));
+    WRITE, (a) => S.saveCustomer(a, null, actor));
 
   // ---- tickets
   tool('list_tickets', 'Listar órdenes de trabajo', 'Lista las órdenes de trabajo. Puedes filtrar por texto, estado o solo abiertas.',
@@ -114,7 +109,7 @@ function buildServer(actor) {
     },
     WRITE, (a) => S.createTicket({ ...a, customer: a.new_customer }, actor));
   tool('record_deposit', 'Registrar abono en una orden de trabajo', 'Registra un abono en una orden de trabajo. Se aplica automáticamente cuando se crea la venta. Confirma con el usuario antes de llamar.',
-    { ticket_id: z.number().int(), amount: z.number(), method: z.enum(['cash', 'card', 'transfer', 'other']).default('cash'), reference: z.string().default('') },
+    { ticket_id: z.number().int(), amount: z.number(), method: z.enum(['cash', 'card', 'transfer', 'other']).default('cash'), reference: z.string().default(''), operation_id: operationId() },
     WRITE, (a) => S.addDeposit(a, actor));
   tool('log_repair_time', 'Registrar tiempo en una orden de trabajo', 'Agrega los minutos de trabajo del técnico para calcular los costos y generar los reportes.',
     { ticket_id: z.number().int(), minutes: z.number(), user_id: z.number().int().describe('Identificador del técnico (consulta shop_info → team)') },
@@ -148,19 +143,19 @@ function buildServer(actor) {
   tool('create_invoice', 'Crear venta', 'Crea una boleta o factura interna desde una OT, con líneas ingresadas a mano o ambas opciones. Para factura, el cliente necesita RUT y giro. Confirma antes de crearla.',
     { ticket_id: z.number().int().optional(), customer_id: z.number().int().optional(), discount: z.number().default(0),
       doc_type: z.enum(['boleta', 'factura']).default('boleta'), folio: z.string().optional(),
-      operation_id: z.string().optional().describe('Identificador único de 16 a 80 caracteres (letras, números, guion o guion bajo). Repite el mismo identificador y los mismos datos al reintentar.'),
+      operation_id: operationId(),
       lines: z.array(z.object({ item_id: z.number().int().optional(), description: z.string().optional(), qty: z.number().default(1), unit_price: z.number().optional(), taxable: z.boolean().optional() })).default([]) },
     WRITE, (a) => S.createInvoice(a, actor));
   tool('get_invoice', 'Consultar venta', 'Muestra las líneas de la venta, los pagos y el saldo pendiente. Acepta el identificador o el número.',
     { invoice: z.union([z.number(), z.string()]) }, READ, ({ invoice }) => S.getInvoice(invoice));
   tool('record_payment', 'Registrar pago', 'Registra un pago en una venta. Confirma con el usuario antes de llamar.',
-    { invoice_id: z.number().int(), amount: z.number().optional().describe('Si se omite, usa todo el saldo pendiente'), method: z.enum(['cash', 'card', 'transfer', 'store_credit', 'other']).default('cash'), reference: z.string().default('') },
+    { invoice_id: z.number().int(), amount: z.number().optional().describe('Si se omite, usa todo el saldo pendiente'), method: z.enum(['cash', 'card', 'transfer', 'store_credit', 'other']).default('cash'), reference: z.string().default(''), operation_id: operationId() },
     WRITE, (a) => S.recordPayment(a, actor));
 
   // ---- appointments & reports
   tool('list_appointments', 'Listar citas', 'Lista las citas de un rango de fechas en formato ISO.',
     { from: z.string().default(''), to: z.string().default('') }, READ, (a) => S.listAppointments(a));
-  tool('book_appointment', 'Agendar cita', 'Agenda una cita para recepcionar o reparar un equipo.',
+  tool('book_appointment', 'Agendar cita', 'Agenda una cita para recepcionar o reparar un equipo. Si varios clientes comparten teléfono, confirma cuál es y vuelve a intentar con su customer_id.',
     { starts_at: z.string().describe('Fecha y hora local en formato ISO, por ejemplo 2026-11-05T14:30'), title: z.string(), customer_id: z.number().int().optional(), name: z.string().optional(), phone: z.string().optional(), minutes: z.number().int().default(30), notes: z.string().default('') },
     WRITE, (a) => S.bookAppointment({ ...a, source: 'ai' }, actor));
   tool('shop_report', 'Reporte del taller', 'Muestra ingresos, utilidad total y por tipo de reparación, horas y comisiones de técnicos, abonos pendientes y las reparaciones más frecuentes en el rango de fechas.',
@@ -175,7 +170,7 @@ function buildServer(actor) {
     {}, READ, () => {
       const s = S.getSettings();
       const d = S.dashboard();
-      return { store: { name: s.store_name, phone: s.store_phone, address: s.store_address, hours: s.store_hours, currency: s.currency, tax_rate: s.tax_rate }, statuses: s.ticket_statuses, repair_types: s.repair_types, custom_ticket_fields: s.ticket_custom_fields, team: require('./auth').listUsers().filter((u) => u.active).map((u) => ({ id: u.id, name: u.name, role: u.role })), today: { open_tickets: d.open_tickets, overdue: d.overdue, ready_for_pickup: d.ready_for_pickup, revenue: d.today_revenue, appointments: d.today_appointments.length, low_stock_items: d.low_stock.length } };
+      return { store: { name: s.store_name, phone: s.store_phone, address: s.store_address, hours: s.store_hours, currency: s.currency, tax_rate: s.tax_rate }, statuses: s.ticket_statuses, repair_types: s.repair_types, custom_ticket_fields: s.ticket_custom_fields, team: require('./auth').listUsers().filter((u) => u.active).map((u) => ({ id: u.id, name: u.name, role: u.role })), today: { open_tickets: d.open_tickets, overdue: d.overdue, ready_for_pickup: d.ready_for_pickup, revenue: d.today_revenue, appointments: d.today_appointments.length, low_stock_items: S.countLowStock() } };
     });
 
   return server;

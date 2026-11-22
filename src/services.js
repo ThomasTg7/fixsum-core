@@ -261,14 +261,18 @@ function searchCustomers({ q = '', limit = 50 } = {}) {
     q.trim(), like, like, like, digits, `%${digits}%`, rut, `${rut}%`, lim(limit, 50),
   );
 }
-function getCustomer(id) {
+function getCustomer(id, actor) {
   const c = get('SELECT * FROM customers WHERE id = ?', id);
   if (!c) throw notFound('Cliente no encontrado');
-  c.tickets = all('SELECT id, number, status, brand, model, issue, created_at FROM tickets WHERE customer_id = ? ORDER BY id DESC', id);
-  c.invoices = all('SELECT id, number, status, total, paid, created_at FROM invoices WHERE customer_id = ? ORDER BY id DESC', id);
+  if (!actor?.api_key_id || allowed(actor, 'tickets:read')) {
+    c.tickets = all('SELECT id, number, status, brand, model, issue, created_at FROM tickets WHERE customer_id = ? ORDER BY id DESC', id);
+  }
+  if (!actor?.api_key_id || allowed(actor, 'sales:read')) {
+    c.invoices = all('SELECT id, number, status, total, paid, created_at FROM invoices WHERE customer_id = ? ORDER BY id DESC', id);
+  }
   return c;
 }
-function saveCustomer(data, id = null) {
+function saveCustomer(data, id = null, actor) {
   const f = ['first_name', 'last_name', 'phone', 'email', 'company', 'address', 'notes', 'rut', 'giro'];
   data = { ...data };
   if ('rut' in data) data.rut = optionalRut(data.rut);
@@ -278,22 +282,26 @@ function saveCustomer(data, id = null) {
     if (!get('SELECT 1 FROM customers WHERE id = ?', id)) throw notFound('Cliente no encontrado');
     const sets = f.filter((k) => k in data);
     if (sets.length) run(`UPDATE customers SET ${sets.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, ...sets.map((k) => String(data[k] ?? '')), id);
-    return getCustomer(id);
+    return getCustomer(id, actor);
   }
   const r = run(`INSERT INTO customers (${f.join(',')}) VALUES (${f.map(() => '?').join(',')})`, ...f.map((k) => String(data[k] ?? '')));
-  const c = getCustomer(Number(r.lastInsertRowid));
+  const c = getCustomer(Number(r.lastInsertRowid), actor);
   emit('customer.created', { id: c.id });
   return c;
 }
 
 // ---------------------------------------------------------------- inventory
+const LOW_STOCK = "kind <> 'service' AND stock <= min_stock";
+function countLowStock() {
+  return get(`SELECT COUNT(*) AS count FROM items WHERE active = 1 AND ${LOW_STOCK}`).count;
+}
 function searchItems({ q = '', kind = '', low = false, limit = 200 } = {}) {
   const like = `%${q.trim()}%`;
   return all(
     `SELECT * FROM items WHERE active = 1
        AND (? = '' OR name LIKE ? OR sku LIKE ? OR barcode = ? OR category LIKE ? OR supplier_sku LIKE ?)
        AND (? = '' OR kind = ?)
-       AND (? = 0 OR (kind <> 'service' AND stock <= min_stock))
+       AND (? = 0 OR (${LOW_STOCK}))
      ORDER BY name LIMIT ?`,
     q.trim(), like, like, q.trim(), like, like, kind, kind, low ? 1 : 0, lim(limit, 200),
   );
@@ -364,15 +372,16 @@ function deleteItem(id) {
   run('UPDATE items SET active = 0 WHERE id = ?', id);
   return { ok: true };
 }
-function adjustStock({ item_id, qty, reason = 'Adjustment', ref = '' }, actor) {
+function adjustStock({ item_id, qty, reason = 'Adjustment', ref = '' }, actor, { invoiceId = null, reversesMoveId = null } = {}) {
   qty = num(qty, NaN);
   if (!Number.isFinite(qty) || qty === 0) throw new AppError('La cantidad debe ser un número distinto de cero');
   return tx(() => {
     const item = get('SELECT * FROM items WHERE id = ?', item_id);
     if (!item) throw notFound('Ítem no encontrado');
-    if (item.kind === 'service') return item;
+    if (item.kind === 'service' && reversesMoveId === null) return item;
     run('UPDATE items SET stock = stock + ? WHERE id = ?', qty, item_id);
-    run('INSERT INTO stock_moves (item_id, qty, reason, ref, user_id) VALUES (?, ?, ?, ?, ?)', item_id, qty, reason, ref, actor?.id || null);
+    run('INSERT INTO stock_moves (item_id, qty, reason, ref, user_id, invoice_id, reverses_move_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      item_id, qty, reason, ref, actor?.id || null, invoiceId, reversesMoveId);
     const after = get('SELECT * FROM items WHERE id = ?', item_id);
     if (qty < 0 && item.stock > item.min_stock && after.stock <= after.min_stock) emit('stock.low', { id: after.id, name: after.name, sku: after.sku, supplier_sku: after.supplier_sku, stock: after.stock, min_stock: after.min_stock });
     return after;
@@ -616,7 +625,10 @@ function createTicket(data, actor) {
     }
     addNote({ ticket_id: id, type: 'system', body: `Orden de trabajo creada por ${actor?.name || 'el sistema'}` }, actor);
     for (const it of data.items || []) addTicketItem({ ...it, ticket_id: id }, actor);
-    if (Number(data.deposit?.amount) > 0) addDeposit({ ...data.deposit, ticket_id: id }, actor);
+    if (Number(data.deposit?.amount) > 0) {
+      const { amount, method, reference } = data.deposit;
+      addDeposit({ ticket_id: id, amount, method, reference }, actor);
+    }
     audit(actor?.name, 'ticket.create', number);
     const full = getTicket(id);
     emit('ticket.created', { id: full.id, number: full.number, status: full.status });
@@ -726,15 +738,16 @@ function removeTicketItem({ ticket_id, line_id }, actor) {
   });
 }
 // ---------------------------------------------------------------- deposits (money taken before the invoice exists)
-function addDeposit({ ticket_id, amount, method = 'cash', reference = '' }, actor) {
-  const t = get('SELECT id, number, invoice_id FROM tickets WHERE id = ?', ticket_id);
-  if (!t) throw notFound('Orden de trabajo no encontrada');
-  if (t.invoice_id) throw new AppError('Esta OT ya tiene una venta. Registra el pago en la venta');
-  const amt = money(amount);
-  if (!Number.isSafeInteger(amt) || amt <= 0) throw new AppError('Ingresa un abono válido mayor que cero');
-  if (method === 'store_credit') throw new AppError('Usa el saldo a favor al pagar la venta');
-  if (!['cash', 'card', 'transfer', 'other'].includes(method)) throw new AppError('Selecciona un medio de pago válido');
-  return tx(() => {
+function addDeposit({ ticket_id, amount, method = 'cash', reference = '', operation_id }, actor) {
+  const operation = operationIdentity(operation_id, actor, { ticket_id, amount, method, reference });
+  return receiptTransaction(operation, 'ticket', () => {
+    const t = get('SELECT id, number, invoice_id FROM tickets WHERE id = ?', ticket_id);
+    if (!t) throw notFound('Orden de trabajo no encontrada');
+    if (t.invoice_id) throw new AppError('Esta OT ya tiene una venta. Registra el pago en la venta');
+    const amt = money(amount);
+    if (!Number.isSafeInteger(amt) || amt <= 0) throw new AppError('Ingresa un abono válido mayor que cero');
+    if (method === 'store_credit') throw new AppError('Usa el saldo a favor al pagar la venta');
+    if (!['cash', 'card', 'transfer', 'other'].includes(method)) throw new AppError('Selecciona un medio de pago válido');
     run('INSERT INTO ticket_deposits (ticket_id, method, amount, reference, user_id) VALUES (?,?,?,?,?)', t.id, method, amt, String(reference || ''), actor?.id || null);
     addNote({ ticket_id: t.id, type: 'system', body: `Abono de ${formatClp(amt)} recibido` }, actor);
     emit('ticket.deposit', { id: t.id, ticket: t.number, amount: amt, method });
@@ -871,7 +884,7 @@ function ticketInvoicePreview(id) {
 }
 
 const cleanFolio = (folio) => String(folio ?? '').trim().slice(0, 20);
-function invoiceOperation(operationId, actor, request) {
+function operationIdentity(operationId, actor, request) {
   if (operationId === undefined) return null;
   if (typeof operationId !== 'string' || !/^[a-zA-Z0-9_-]{16,80}$/.test(operationId)) {
     throw new AppError('Identificador de operación inválido');
@@ -884,12 +897,30 @@ function invoiceOperation(operationId, actor, request) {
   });
   return { owner, id: operationId, hash: crypto.createHash('sha256').update(canonical).digest('hex') };
 }
+function receiptTransaction(operation, target, record) {
+  return tx(() => {
+    if (!operation) return record();
+    const ticket = target === 'ticket';
+    const previous = get('SELECT request_hash, ticket_id, invoice_id FROM receipt_operations WHERE actor = ? AND operation_id = ?', operation.owner, operation.id);
+    if (previous) {
+      const id = ticket ? previous.ticket_id : previous.invoice_id;
+      if (id === null || previous.request_hash !== operation.hash) {
+        throw new AppError('El identificador ya se usó para otro abono o pago', 409);
+      }
+      return ticket ? getTicket(id) : getInvoice(id);
+    }
+    const result = record();
+    run('INSERT INTO receipt_operations (actor, operation_id, request_hash, ticket_id, invoice_id) VALUES (?,?,?,?,?)',
+      operation.owner, operation.id, operation.hash, ticket ? result.id : null, ticket ? null : result.id);
+    return result;
+  });
+}
 function createInvoice({ customer_id = null, ticket_id = null, lines = [], discount = 0, notes = '', payments = [], doc_type = 'boleta', folio = '', expected_balance, operation_id }, actor) {
   if (doc_type !== 'boleta' && doc_type !== 'factura') throw new AppError('Tipo de documento debe ser boleta o factura');
   if (ticket_id && actor?.api_key_id && !allowed(actor, 'tickets:write')) {
     throw new AppError('La llave no tiene permiso para vincular la venta a una OT', 403);
   }
-  const operation = invoiceOperation(operation_id, actor, {
+  const operation = operationIdentity(operation_id, actor, {
     customer_id, ticket_id, lines, discount, notes, payments, doc_type, folio, expected_balance,
   });
   const s = getSettings();
@@ -931,15 +962,15 @@ function createInvoice({ customer_id = null, ticket_id = null, lines = [], disco
       throw new AppError('El saldo cambió. Vuelve a abrir el cobro y revisa los montos', 409);
     }
     const number = nextNumber('invoices', s.invoice_prefix);
-    const r = run(`INSERT INTO invoices (number, customer_id, ticket_id, subtotal, discount, tax, total, notes, created_by, doc_type, folio, tax_rate)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+    const r = run(`INSERT INTO invoices (number, customer_id, ticket_id, subtotal, discount, tax, total, notes, created_by, doc_type, folio, tax_rate, stock_moves_linked)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1)`,
       number, customer_id, ticket_id, totals.subtotal, totals.discount, totals.tax, totals.total, notes, actor?.id || null, doc_type, cleanFolio(folio), taxRate);
     const id = Number(r.lastInsertRowid);
     for (const l of norm) {
       run('INSERT INTO invoice_lines (invoice_id, item_id, description, qty, unit_price, unit_cost, taxable, from_ticket, non_deductible_cost) VALUES (?,?,?,?,?,?,?,?,?)',
         id, l.item_id, l.description, l.qty, l.unit_price, l.unit_cost, l.taxable, l.from_ticket ? 1 : 0, l.non_deductible_cost);
       // Retail sales take stock now; ticket parts were already taken when attached to the repair.
-      if (l.item_id && !l.from_ticket && get("SELECT 1 FROM items WHERE id = ? AND kind <> 'service'", l.item_id)) adjustStock({ item_id: l.item_id, qty: -l.qty, reason: 'Sale', ref: number }, actor);
+      if (l.item_id && !l.from_ticket) adjustStock({ item_id: l.item_id, qty: -l.qty, reason: 'Sale', ref: number }, actor, { invoiceId: id });
     }
     if (ticket_id) {
       run('UPDATE tickets SET invoice_id = ? WHERE id = ?', id, ticket_id);
@@ -963,7 +994,8 @@ function createInvoice({ customer_id = null, ticket_id = null, lines = [], disco
     for (const p of payments) {
       const bal = money(get('SELECT total - paid AS b FROM invoices WHERE id = ?', id).b);
       if (bal <= 0 && p.amount == null) continue; // already covered (e.g. by a deposit)
-      recordPayment({ ...p, invoice_id: id }, actor);
+      const { amount, method, reference } = p;
+      recordPayment({ invoice_id: id, amount, method, reference }, actor);
     }
     audit(actor?.name, 'invoice.create', number);
     const inv = getInvoice(id);
@@ -1012,8 +1044,9 @@ function syncPaid(invoiceId) {
   run("UPDATE invoices SET paid = ?, status = CASE WHEN status = 'void' THEN 'void' WHEN ? >= total THEN 'paid' WHEN ? > 0 THEN 'partial' ELSE 'unpaid' END WHERE id = ?", paid, paid, paid, invoiceId);
   return inv;
 }
-function recordPayment({ invoice_id, method = 'cash', amount, reference = '' }, actor) {
-  return tx(() => {
+function recordPayment({ invoice_id, method = 'cash', amount, reference = '', operation_id }, actor) {
+  const operation = operationIdentity(operation_id, actor, { invoice_id, method, amount, reference });
+  return receiptTransaction(operation, 'invoice', () => {
     const inv = getInvoice(invoice_id);
     if (inv.status === 'void') throw new AppError('La venta está anulada');
     if (!['cash', 'card', 'transfer', 'store_credit', 'other'].includes(method)) throw new AppError('method debe ser cash, card, transfer, store_credit u other');
@@ -1033,6 +1066,21 @@ function recordPayment({ invoice_id, method = 'cash', amount, reference = '' }, 
     return after;
   });
 }
+function saleStockMoves(invoice) {
+  if (invoice.stock_moves_linked) {
+    return all("SELECT id, item_id, qty FROM stock_moves WHERE invoice_id = ? AND reason = 'Sale' AND qty < 0", invoice.id);
+  }
+  // Older sales identified the movements by invoice number. Match the recorded
+  // departures against the original retail lines, including repeated items.
+  return all(`WITH lines AS (
+    SELECT item_id, qty, COUNT(*) AS count FROM invoice_lines WHERE invoice_id = ? AND from_ticket = 0 GROUP BY item_id, qty
+  ), moves AS (
+    SELECT m.id, m.item_id, m.qty, l.count,
+      ROW_NUMBER() OVER (PARTITION BY m.item_id, m.qty ORDER BY m.id) AS occurrence
+    FROM stock_moves m JOIN lines l ON l.item_id = m.item_id AND l.qty = -m.qty
+    WHERE m.ref = ? AND m.reason = 'Sale' AND m.qty < 0 AND m.invoice_id IS NULL AND m.created_at >= ?
+  ) SELECT id, item_id, qty FROM moves WHERE occurrence <= count`, invoice.id, invoice.number, invoice.created_at);
+}
 function voidInvoice(id, actor) {
   return tx(() => {
     const inv = getInvoice(id);
@@ -1044,9 +1092,9 @@ function voidInvoice(id, actor) {
       const bal = get('SELECT store_credit FROM customers WHERE id = ?', inv.customer_id)?.store_credit || 0;
       if (granted > 0 && bal < granted - 0.004) throw new AppError(`Se abonaron ${formatClp(granted)} al saldo a favor y el cliente ya usó ${formatClp(money(granted - bal))}. Para anular esta venta, anula primero la venta que usó el saldo o ajusta el saldo a favor del cliente.`);
     }
-    // Return stock for retail lines (parts copied from a ticket stay on the ticket).
-    for (const l of inv.lines) {
-      if (l.item_id && !l.from_ticket && get("SELECT 1 FROM items WHERE id = ? AND kind <> 'service'", l.item_id)) adjustStock({ item_id: l.item_id, qty: l.qty, reason: 'Void', ref: inv.number }, actor);
+    for (const move of saleStockMoves(inv)) {
+      adjustStock({ item_id: move.item_id, qty: -move.qty, reason: 'Void', ref: inv.number },
+        actor, { invoiceId: inv.id, reversesMoveId: move.id });
     }
     // Store credit spent on this invoice goes back to the customer.
     const credit = money(inv.payments.filter((p) => p.method === 'store_credit').reduce((a, p) => a + p.amount, 0));
@@ -1078,13 +1126,17 @@ function voidInvoice(id, actor) {
 }
 function addStoreCredit({ customer_id, amount, reason = '' }, actor) {
   const amt = money(amount);
-  if (!amt) throw new AppError('El monto debe ser un número distinto de cero');
-  const c = get('SELECT store_credit FROM customers WHERE id = ?', customer_id);
-  if (!c) throw notFound('Cliente no encontrado');
-  if (c.store_credit + amt < -0.004) throw new AppError('El saldo a favor debe ser cero o mayor');
-  run('UPDATE customers SET store_credit = store_credit + ? WHERE id = ?', amt, customer_id);
-  audit(actor?.name, 'store_credit', { customer_id, amount: amt, reason });
-  return getCustomer(customer_id);
+  if (!Number.isSafeInteger(amt) || !amt) throw new AppError('Ingresa un monto válido distinto de cero');
+  return tx(() => {
+    const c = get('SELECT store_credit FROM customers WHERE id = ?', customer_id);
+    if (!c) throw notFound('Cliente no encontrado');
+    const balance = c.store_credit + amt;
+    if (balance < -0.004) throw new AppError('El saldo a favor debe ser cero o mayor');
+    if (balance > Number.MAX_SAFE_INTEGER) throw new AppError('El saldo a favor supera el monto permitido');
+    run('UPDATE customers SET store_credit = ? WHERE id = ?', balance, customer_id);
+    audit(actor?.name, 'store_credit', { customer_id, amount: amt, balance_before: c.store_credit, balance_after: balance, reason });
+    return getCustomer(customer_id, actor);
+  });
 }
 
 // ---------------------------------------------------------------- purchase orders
@@ -1141,22 +1193,20 @@ function receivePO({ po_id, lines, supplier_invoice, supplier_purchase }, actor)
       received.set(l.id, { ...l, received: sum });
     }
     if (supplier_purchase != null && supplier_invoice != null) throw new AppError('Registra un solo documento por recepción');
-    let expense = null;
     const entries = [...received.values()];
-    if (supplier_purchase != null) {
-      if (!entries.length) throw new AppError('Ingresa una cantidad para recepcionar junto con la compra');
-      if (typeof supplier_purchase !== 'object' || Array.isArray(supplier_purchase)) throw new AppError('Ingresa los datos de la compra');
-      expense = require('./finance').saveInventoryPurchase(supplier_purchase, actor, { poId: po.id,
-        qty: entries.reduce((sum, l) => sum + l.received, 0), description: `Recepción ${po.number}`, supplier: po.supplier });
-    } else if (supplier_invoice != null) {
-      if (!entries.length) throw new AppError('Ingresa una cantidad para recepcionar junto con la factura');
+    let purchase = supplier_purchase;
+    if (supplier_invoice != null) {
       if (typeof supplier_invoice !== 'object' || Array.isArray(supplier_invoice)) throw new AppError('Ingresa los datos de la factura del proveedor');
       const { folio, date, net, iva } = supplier_invoice;
-      // Both drivers keep a nested tx inside the current receipt transaction.
-      require('./finance').saveExpense({
-        folio, date, net, iva, supplier_name: po.supplier, doc_type: 'factura',
-        category: 'Repuestos e insumos (inventario)',
-      }, actor, null, { poId: po.id });
+      // The legacy invoice format assumed that IVA was recoverable.
+      purchase = { folio, date, net, iva, doc_type: 'factura', iva_credit: true };
+    }
+    let expense = null;
+    if (purchase != null) {
+      if (!entries.length) throw new AppError('Ingresa una cantidad para recepcionar junto con la compra');
+      if (typeof purchase !== 'object' || Array.isArray(purchase)) throw new AppError('Ingresa los datos de la compra');
+      expense = require('./finance').saveInventoryPurchase(purchase, actor, { poId: po.id,
+        qty: entries.reduce((sum, l) => sum + l.received, 0), description: `Recepción ${po.number}`, supplier: po.supplier });
     }
     const value = entries.reduce((sum, l) => sum + l.received * l.unit_cost, 0);
     for (const l of entries) {
@@ -1214,21 +1264,55 @@ function listAppointments({ from = '', to = '' } = {}) {
               WHERE (? = '' OR date(a.starts_at) >= ?) AND (? = '' OR date(a.starts_at) <= ?) AND a.status <> 'cancelled'
               ORDER BY a.starts_at`, dateOnly(from), dateOnly(from), dateOnly(to), dateOnly(to));
 }
+function appointmentTime(value) {
+  const error = 'Ingresa una fecha y hora válidas del taller, por ejemplo 2026-11-05T14:30';
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::[0-5]\d(?:\.\d{1,3})?)?$/.test(value)) throw new AppError(error);
+  const minute = value.slice(0, 16);
+  const utc = Date.parse(minute + 'Z');
+  if (!Number.isFinite(utc) || new Date(utc).toISOString().slice(0, 16) !== minute) throw new AppError(error);
+  // Check the offsets on both sides of a clock change to reject skipped local times.
+  const timezone = getSettings().timezone;
+  const offset = (time) => tzOffsetMinutes(timezone, new Date(time));
+  const dayMs = 864e5;
+  if (![offset(utc - dayMs), offset(utc + dayMs)].some((minutes) => offset(utc - minutes * 60000) === minutes)) {
+    throw new AppError('Esa hora no existe en la zona horaria del taller. Elige otra hora');
+  }
+  return minute;
+}
+
+function appointmentCustomer(customerId, phone) {
+  if (customerId != null && customerId !== '') {
+    if (typeof customerId !== 'string' && typeof customerId !== 'number') throw new AppError('Cliente no encontrado');
+    const id = Number(customerId);
+    if (!Number.isSafeInteger(id) || id < 1 || !get('SELECT id FROM customers WHERE id = ?', id)) throw new AppError('Cliente no encontrado');
+    return id;
+  }
+  const number = String(phone || '').replace(/[+\s()-]/g, '');
+  if (!/^\d+$/.test(number)) return null;
+  const alternate = /^56\d{9}$/.test(number) ? number.slice(2) : /^\d{9}$/.test(number) ? '56' + number : number;
+  const matches = all(`SELECT id FROM customers
+    WHERE replace(replace(replace(replace(replace(phone, ' ', ''), '-', ''), '+', ''), '(', ''), ')', '') IN (?, ?)
+    LIMIT 2`, number, alternate);
+  if (matches.length > 1) throw new AppError('Varios clientes comparten este teléfono. Selecciona el cliente de la cita', 409);
+  return matches[0]?.id ?? null;
+}
+
 function bookAppointment({ customer_id = null, name = '', phone = '', starts_at, minutes = 30, title = '', notes = '', source = 'staff' }, actor) {
-  if (!starts_at || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(starts_at)) throw new AppError('Ingresa la fecha y hora local en starts_at, por ejemplo 2026-11-05T14:30');
-  starts_at = String(starts_at).slice(0, 16);
+  starts_at = appointmentTime(starts_at);
   minutes = Math.max(5, int(minutes, 30));
-  if (!customer_id && phone) customer_id = get("SELECT id FROM customers WHERE replace(phone,'-','') = replace(?,'-','')", phone)?.id || null;
-  const r = run('INSERT INTO appointments (customer_id, name, phone, starts_at, minutes, title, notes, source) VALUES (?,?,?,?,?,?,?,?)',
-    customer_id, name, phone, starts_at, minutes, title, notes, source);
-  audit(actor?.name, 'appointment.book', starts_at);
-  const appt = get('SELECT * FROM appointments WHERE id = ?', Number(r.lastInsertRowid));
-  emit('appointment.booked', { id: appt.id, starts_at: appt.starts_at, minutes: appt.minutes });
-  return appt;
+  return tx(() => {
+    customer_id = appointmentCustomer(customer_id, phone);
+    const r = run('INSERT INTO appointments (customer_id, name, phone, starts_at, minutes, title, notes, source) VALUES (?,?,?,?,?,?,?,?)',
+      customer_id, name, phone, starts_at, minutes, title, notes, source);
+    const appt = get('SELECT * FROM appointments WHERE id = ?', Number(r.lastInsertRowid));
+    audit(actor?.name, 'appointment.book', { id: appt.id, starts_at });
+    emit('appointment.booked', { id: appt.id, starts_at: appt.starts_at, minutes: appt.minutes });
+    return appt;
+  });
 }
 function updateAppointment(id, data) {
   if ('status' in data && !['booked', 'done', 'cancelled', 'no_show'].includes(data.status)) throw new AppError('status debe ser booked, done, cancelled o no_show');
-  if ('starts_at' in data && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(data.starts_at)) throw new AppError('Usa el formato de fecha y hora local en starts_at, por ejemplo 2026-11-05T14:30');
+  if ('starts_at' in data) data.starts_at = appointmentTime(data.starts_at);
   if ('minutes' in data) data.minutes = Math.max(5, int(data.minutes, 30));
   if (!get('SELECT 1 FROM appointments WHERE id = ?', id)) throw notFound('Cita no encontrada');
   const f = ['starts_at', 'minutes', 'title', 'notes', 'status'].filter((k) => k in data);
@@ -1279,10 +1363,7 @@ function report({ from, to } = {}) {
     daily: all(`${events} SELECT day, ROUND(SUM(total * sign),2) AS revenue, SUM(sign) AS invoices
       FROM events WHERE day BETWEEN ? AND ? GROUP BY day ORDER BY day`, f, t),
     cash: { received: cash.received, paid: cash.paid, balance: cash.balance },
-    payments_by_method: all(`SELECT method, ROUND(SUM(amount),2) AS amount FROM (
-        SELECT p.method, p.amount, p.created_at FROM payments p JOIN invoices i ON i.id = p.invoice_id WHERE i.status <> 'void'
-        UNION ALL SELECT method, amount, created_at FROM ticket_deposits WHERE invoice_id IS NULL AND refunded_at IS NULL)
-      WHERE ${day('created_at')} BETWEEN ? AND ? GROUP BY method`, f, t),
+    payments_by_method: cash.byMethod,
     deposits_held: money(get('SELECT COALESCE(SUM(amount),0) AS v FROM ticket_deposits WHERE invoice_id IS NULL AND refunded_at IS NULL').v),
     purchases: require('./finance').purchaseSummary(f, t),
     tickets_created: get(`SELECT COUNT(*) AS n FROM tickets WHERE ${day('created_at')} BETWEEN ? AND ?`, f, t).n,
@@ -1295,7 +1376,7 @@ function report({ from, to } = {}) {
                     GROUP BY COALESCE('item:' || l.item_id, 'text:' || l.description) ORDER BY revenue DESC LIMIT 10`, f, t),
     by_repair_type: byRepairType(f, t),
     by_technician: byTechnician(f, t, s),
-    low_stock: searchItems({ low: true, limit: 20 }).length,
+    low_stock: countLowStock(),
     inventory_value: money(get("SELECT COALESCE(SUM(MAX(stock,0) * cost),0) AS v FROM items WHERE active = 1 AND kind <> 'service'").v),
   };
 }
@@ -1347,7 +1428,7 @@ module.exports = {
   friendlyError, importItems,
   AppError, getSettings, updateSettings, DEFAULT_SETTINGS, audit,
   searchCustomers, getCustomer, saveCustomer, addStoreCredit,
-  searchItems, getItem, saveItem, saveStockItem, recordItemPurchase, deleteItem, adjustStock, stockCount, addSerials,
+  searchItems, countLowStock, getItem, saveItem, saveStockItem, recordItemPurchase, deleteItem, adjustStock, stockCount, addSerials,
   listPrices, savePrice, deletePrice, quoteRepair, importPhonePrices, publicPhonePrices, ticketOptions, addTicketOption,
   listTickets, getTicket, createTicket, updateTicket, setTicketStatus, addNote, addTicketItem, removeTicketItem, publicTicket, changeTracking,
   addDeposit, removeDeposit, ticketTimer, addManualTime, runningTimer, emit, WEBHOOK_EVENTS,

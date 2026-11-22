@@ -17,7 +17,6 @@ const themeControl = (() => {
   function applyTheme() {
     const theme = preference === 'system' ? (system.matches ? 'dark' : 'light') : preference;
     document.documentElement.dataset.theme = theme;
-    document.querySelector('link[rel="icon"]').href = `/logo-${theme}.svg`;
     for (const select of document.querySelectorAll('[data-theme-picker]')) select.value = preference;
   }
 

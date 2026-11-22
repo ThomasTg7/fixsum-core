@@ -227,11 +227,73 @@ document.addEventListener('click', (e) => {
   if (a.dataset.action === 'clock') toggleClock(e);
 });
 const pendingPosSales = new Map();
+const pendingReceipts = new Map();
 window.addEventListener('beforeunload', (e) => {
-  if (!pendingPosSales.size && !$('dialog[open][data-dirty="1"], #tf[data-dirty="1"]')) return;
+  if (!pendingPosSales.size && !pendingReceipts.size && !$('dialog[open][data-dirty="1"], #tf[data-dirty="1"]')) return;
   e.preventDefault();
   e.returnValue = '';
 });
+const newOperationId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+
+function bindReceipt(el, { url, id, title, confirmed, reload }) {
+  const userId = ME.id;
+  const page = location.hash;
+  const key = userId + ':' + url;
+  const retry = $('[data-receipt-retry]', el);
+  const start = $$('[data-receipt-start]', el);
+  const sync = () => {
+    const pending = pendingReceipts.has(key);
+    retry.hidden = !pending;
+    start.forEach((button) => { button.hidden = pending; });
+  };
+  function showRetry() {
+    const pending = pendingReceipts.get(key);
+    if (!pending) return;
+    const m = modal(`<h2>${title}</h2><p>No se pudo confirmar el registro. Reintenta con los mismos datos antes de volver a cobrar.</p>
+      <p><strong>${money(pending.body.amount)}</strong> · ${esc(label('pay', pending.body.method))}</p>
+      <button type="button" class="btn primary" autofocus>Reintentar registro</button>`);
+    $('.primary', m).onclick = act(() => submit());
+  }
+  async function submit(data) {
+    if (ME?.id !== userId || !el.isConnected) return;
+    const previous = pendingReceipts.get(key);
+    if (!previous && !data) return;
+    const pending = previous || { body: { ...data, operation_id: newOperationId() }, sending: false };
+    if (pending.sending) return;
+    pendingReceipts.set(key, pending);
+    pending.sending = true;
+    sync();
+    const dialog = $('#modal').firstElementChild;
+    try {
+      const result = await api('POST', url, pending.body, AbortSignal.timeout(15000));
+      if (result?.id !== id) throw new Error('Respuesta de registro incompleta');
+    } catch (error) {
+      pending.sending = false;
+      if ([400, 404, 409].includes(error.status)) {
+        pendingReceipts.delete(key);
+        sync();
+        if (data === undefined && dialog?.isConnected) closeModal();
+        throw error;
+      }
+      if (dialog?.isConnected && ME?.id === userId) {
+        // Keep the confirmed amount and payment details fixed until the server answers.
+        if (data !== undefined) showRetry();
+        else toast('Sigue pendiente la confirmación. Puedes reintentar.', true);
+      }
+      return;
+    }
+    pendingReceipts.delete(key);
+    sync();
+    if (ME?.id !== userId || location.hash !== page) return;
+    if (dialog?.isConnected) closeModal();
+    toast(confirmed);
+    if (el.isConnected) await reload();
+    else await route();
+  }
+  retry.onclick = showRetry;
+  sync();
+  return submit;
+}
 const field = (label, input) => `<label class="field"><span class="field-label">${esc(label)}</span>${input}</label>`;
 function peso(name, value, attrs = '') {
   const safeAttrs = attrs.replace(/\b(?:type|step|inputmode)="[^"]*"/g, '').replace(/\b(min|max)="/g, 'data-$1="');
@@ -484,7 +546,7 @@ async function pageDashboard(el) {
   if (!el.isConnected) return;
   const date = new Intl.DateTimeFormat('es-CL', { dateStyle: 'full' }).format(new Date());
   const stats = [
-    ['Órdenes abiertas', x.open_tickets, 'work', 'blue'],
+    ['Órdenes abiertas', x.open_tickets, 'work', 'info'],
     ['Atrasadas', x.overdue, 'clock', x.overdue ? 'red' : ''],
     ['Listas para retiro', x.ready_for_pickup, 'check', 'green'],
     ['Ventas de hoy', money(x.today_revenue), 'pos', 'green'],
@@ -577,20 +639,20 @@ function bindKanban(reload) {
   });
 }
 
-function customerPicker(container, onPick) {
-  container.innerHTML = `<div class="customer-search">${searchBox('id="cq" aria-label="Buscar cliente" placeholder="Nombre, teléfono o RUT" autocomplete="off"')}<button type="button" class="btn" id="cnew">${icon('plus')}Nuevo cliente</button></div><div id="cres" class="search-results"></div>`;
+function customerPicker(container, onPick, { canCreate = true } = {}) {
+  container.innerHTML = `<div class="customer-search">${searchBox('id="cq" aria-label="Buscar cliente" placeholder="Nombre, teléfono o RUT" autocomplete="off"')}${canCreate ? `<button type="button" class="btn" id="cnew">${icon('plus')}Nuevo cliente</button>` : ''}</div><div id="cres" class="search-results"></div>`;
   const input = $('#cq', container);
   const results = $('#cres', container);
   const load = resultLoader(results, () => {
     const q = input.value.trim();
     return q ? GET('/customers?q=' + encodeURIComponent(q)) : null;
   }, (rows) => {
-    results.innerHTML = !rows ? '' : rows.length ? `<div class="customer-results">${rows.slice(0, 8).map((c) => `<button type="button" class="customer-result" data-id="${c.id}"><span class="ticket-icon">${icon('users')}</span><span><b>${esc(c.first_name)} ${esc(c.last_name)}</b><small>${esc(c.phone || c.email)}</small></span>${icon('right')}</button>`).join('')}</div>` : '<p class="muted small search-empty">Sin resultados. Puedes crear un cliente.</p>';
+    results.innerHTML = !rows ? '' : rows.length ? `<div class="customer-results">${rows.slice(0, 8).map((c) => `<button type="button" class="customer-result" data-id="${c.id}"><span class="ticket-icon">${icon('users')}</span><span><b>${esc(c.first_name)} ${esc(c.last_name)}</b><small>${esc(c.phone || c.email)}</small></span>${icon('right')}</button>`).join('')}</div>` : `<p class="muted small search-empty">${canCreate ? 'Sin resultados. Puedes crear un cliente.' : 'Sin resultados. Prueba buscar por nombre o RUT.'}</p>`;
     $$('[data-id]', results).forEach((b) => (b.onclick = () => onPick(rows.find((c) => c.id === Number(b.dataset.id)))));
   });
   input.oninput = () => load(input.value.trim() ? 160 : 0);
   input.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); load(); } };
-  $('#cnew', container).onclick = () => editCustomer(null, onPick, input.value);
+  if (canCreate) $('#cnew', container).onclick = () => editCustomer(null, onPick, input.value);
 }
 function editCustomer(c, done, prefill = '') {
   const isPhone = /^[\d\s()+-]+$/.test(prefill);
@@ -865,7 +927,8 @@ async function pageTicket(el, id) {
       <button class="btn sm" id="tadd" style="margin-top:6px">+ Agregar tiempo manualmente</button></div>
     <div class="card"><div class="row" style="justify-content:space-between"><h2>Abonos</h2><b>${money(t.deposits.reduce((a, x) => a + x.amount, 0))}</b></div>
       ${t.deposits.length ? t.deposits.map((x) => `<div class="row small" style="justify-content:space-between"><span>${d(x.created_at)} · ${esc(label('pay', x.method))}${x.reference ? ' · ' + esc(x.reference) : ''}</span><span>${money(x.amount)} ${x.invoice_id ? '<span class="pill ok">Aplicado</span>' : isRole('manager') ? `<button class="btn sm danger" data-dep="${x.id}">✕</button>` : ''}</span></div>`).join('') : '<div class="muted small">Sin abonos.</div>'}
-      ${t.invoice_id ? '' : '<button class="btn sm" id="dadd" style="margin-top:8px">+ Registrar abono</button>'}
+      ${t.invoice_id ? '' : '<button class="btn sm" id="dadd" data-receipt-start style="margin-top:8px">+ Registrar abono</button>'}
+      <button class="btn sm primary" data-receipt-retry hidden>Reintentar registro del abono</button>
       <div class="small muted" style="margin-top:6px">Los abonos se aplican automáticamente al crear la venta.</div></div>
     <div class="card"><h2>Cliente</h2><a href="#/customers/${t.customer_id}"><b>${esc(t.customer_name)}</b></a><div class="muted">${esc(t.customer_phone)}<br>${esc(t.customer_email)}</div>
       <div class="hr"></div><h3>Enlace de seguimiento</h3>${trackUrl ? `<div class="code">${esc(trackUrl)}</div><p>Vence ${dt(t.tracking_expires_at)}</p><button class="btn sm" id="copy">Copiar</button> <a class="btn sm" target="_blank" href="${esc(trackUrl)}">Abrir</a>` : '<p>Enlace sin vigencia.</p>'} ${isRole('manager') ? `<button class="btn sm" data-track="renew">Renovar enlace</button> ${trackUrl ? '<button class="btn sm" data-track="revoke">Revocar enlace</button>' : ''}` : ''}</div>
@@ -890,7 +953,7 @@ async function pageTicket(el, id) {
   if (isRole('manager')) $('[name=assigned_to]', el).onchange = upd((value) => ({ assigned_to: value ? Number(value) : null }));
   $('[name=due_date]', el).onchange = upd((value) => ({ due_date: value }));
   $('#nf').onsubmit = act(async (e) => { await POST(`/tickets/${t.id}/notes`, form(e.target)); await reload(); });
-  $('[data-track]', el).forEach((button) => button.onclick = act(async () => { if (!confirm('¿Cambiar la vigencia del enlace actual?')) return; await POST('/tickets/' + t.id + '/tracking', { action: button.dataset.track }); await reload(); }));
+  $$('[data-track]', el).forEach((button) => button.onclick = act(async () => { if (!confirm('¿Cambiar la vigencia del enlace actual?')) return; await POST('/tickets/' + t.id + '/tracking', { action: button.dataset.track }); await reload(); }));
   if ($('#copy')) $('#copy').onclick = () => navigator.clipboard.writeText(trackUrl).then(() => toast('Enlace copiado'));
   $$('[data-rm]', el).forEach((b) => (b.onclick = act(async () => { await DEL(`/tickets/${t.id}/items/${b.dataset.rm}`); reload(); })));
   if ($('#inv')) $('#inv').onclick = act(async () => {
@@ -944,9 +1007,10 @@ async function pageTicket(el, id) {
     const m = modal(`<h2>Agregar tiempo</h2><form id="tf2">${field('Minutos', inp('minutes', '', 'type="number" min="1" required autofocus'))}${field('Técnico', sel('user_id', users.filter((u) => u.active).map((u) => [u.id, u.name]), ME.id))}<button class="btn primary">Agregar</button></form>`);
     $('#tf2', m).onsubmit = act(async (e) => { const f = form(e.target); await POST(`/tickets/${t.id}/time`, { minutes: f.minutes, user_id: Number(f.user_id) }); closeModal(); reload(); });
   };
+  const submitDeposit = bindReceipt(el, { url: `/tickets/${t.id}/deposits`, id: t.id, title: 'Confirmar registro del abono', confirmed: 'Abono registrado', reload });
   if ($('#dadd')) $('#dadd').onclick = () => {
     const m = modal(`<h2>Registrar abono</h2><form id="df">${field('Monto', inp('amount', '', 'type="number" step="1" min="1" required autofocus'))}${field('Medio de pago', sel('method', PAY_METHODS, 'cash'))}${field('Referencia (opcional)', inp('reference'))}<button class="btn primary">Guardar abono</button></form>`);
-    $('#df', m).onsubmit = act(async (e) => { await POST(`/tickets/${t.id}/deposits`, form(e.target)); closeModal(); toast('Abono registrado'); reload(); });
+    $('#df', m).onsubmit = act((e) => submitDeposit(form(e.target)));
   };
   $$('[data-dep]', el).forEach((b) => (b.onclick = act(async () => { if (!confirm('¿Quitar el abono? Hazlo solo si ya devolviste el dinero.')) return; await DEL(`/tickets/${t.id}/deposits/${b.dataset.dep}`); reload(); })));
   if ($('#sign')) $('#sign').onclick = () => signaturePad(async (dataUrl) => { await PUT('/tickets/' + t.id, { signature: dataUrl, accepted_terms: S.terms }); reload(); });
@@ -1456,7 +1520,7 @@ async function pagePOS(el) {
     if (!$$('[data-clp]', el).every((input) => input.reportValidity())) return;
     const lines = cart.filter((l) => l.qty > 0).map((line) => ({ ...line }));
     if (!lines.length) throw new Error('Agrega al menos un ítem con cantidad mayor a cero');
-    const operation_id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+    const operation_id = newOperationId();
     const body = { operation_id, customer_id: customer?.id || null, doc_type: $('[name=doc_type]', el).value, lines, discount, payments };
     await submitSale({ body, sending: false });
   }
@@ -1614,7 +1678,8 @@ async function pageInvoice(el, id) {
     ${i.payments.length ? `<p class="small">Pagos: ${i.payments.map((p) => `${p.deposit_id != null ? 'Abono previo · ' : ''}${esc(label('pay', p.method))} ${money(p.amount)} (${dt(p.created_at)})`).join('; ')}</p>` : ''}
     <p class="small">Comprobante interno. El documento tributario electrónico se emite en el SII.</p><p class="small">${esc(S.terms)}</p></div>`;
   const canPay = i.balance > 0 && i.status !== 'void';
-  el.innerHTML = pageTop(`Venta <span class="mono">${esc(i.number)}</span> ${statusPill(i.status, 'inv')}`, `<button class="btn" id="printdoc">Imprimir</button>${isRole('manager') ? '<button class="btn" id="folio">Registrar folio SII</button>' : ''}${canPay ? `<button class="btn primary" data-payment="full">Pagar saldo · ${money(i.balance)}</button>${i.balance > 1 ? '<button class="btn" data-payment="partial">Registrar abono</button>' : ''}` : ''}${isRole('manager') && i.status !== 'void' ? '<button class="btn danger" id="void">Anular</button>' : ''}`) + `<div class="card">${doc()}</div>`;
+  const paymentActions = canPay ? `<button class="btn primary" data-receipt-start data-payment="full">Pagar saldo · ${money(i.balance)}</button>${i.balance > 1 ? '<button class="btn" data-receipt-start data-payment="partial">Registrar abono</button>' : ''}` : '';
+  el.innerHTML = pageTop(`Venta <span class="mono">${esc(i.number)}</span> ${statusPill(i.status, 'inv')}`, `<button class="btn" id="printdoc">Imprimir</button>${isRole('manager') ? '<button class="btn" id="folio">Registrar folio SII</button>' : ''}${paymentActions}<button class="btn primary" data-receipt-retry hidden>Reintentar registro del pago</button>${isRole('manager') && i.status !== 'void' ? '<button class="btn danger" id="void">Anular</button>' : ''}`) + `<div class="card">${doc()}</div>`;
   $('#printdoc').onclick = () => printHTML(doc());
   if ($('#folio')) $('#folio').onclick = () => {
     const m = modal(`<h2>Registrar folio SII</h2><form id="folio-form">${field('Folio SII', inp('folio', i.folio, 'maxlength="20" autofocus'))}<button class="btn primary">Guardar</button></form>`);
@@ -1624,10 +1689,8 @@ async function pageInvoice(el, id) {
     });
   };
   if ($('#void')) $('#void').onclick = act(async () => { if (!confirm('¿Anular esta venta? Los ítems vendidos directamente volverán al stock.')) return; await POST(`/invoices/${i.id}/void`); pageInvoice(el, id); });
-  $$('[data-payment]', el).forEach((button) => button.onclick = () => settlementModal({ ...i, initial: button.dataset.payment }, async (_, payment) => {
-    await POST(`/invoices/${i.id}/payments`, payment);
-    closeModal(); toast('Pago registrado'); await pageInvoice(el, id);
-  }));
+  const submitPayment = bindReceipt(el, { url: `/invoices/${i.id}/payments`, id: i.id, title: 'Confirmar registro del pago', confirmed: 'Pago registrado', reload: () => pageInvoice(el, id) });
+  $$('[data-payment]', el).forEach((button) => button.onclick = () => settlementModal({ ...i, initial: button.dataset.payment }, (_, payment) => submitPayment(payment)));
 }
 
 // ------------------------------------------------------------------ purchase orders
@@ -1709,8 +1772,47 @@ async function pageAppointments(el) {
   $$('[data-done]', el).forEach((b) => (b.onclick = act(async () => { await PUT('/appointments/' + b.dataset.done, { status: 'done' }); toast('Cita marcada como realizada'); pageAppointments(el); })));
   $$('[data-cx]', el).forEach((b) => (b.onclick = act(async () => { await PUT('/appointments/' + b.dataset.cx, { status: 'cancelled' }); pageAppointments(el); })));
   $('#new').onclick = () => {
-    const m = modal(`<h2>Agendar cita</h2><form id="af"><div class="grid g2">${field('Fecha', inp('date', from, 'type="date" required'))}${field('Hora', inp('time', '10:00', 'type="time" required'))}${field('Nombre del cliente', inp('name', '', 'required autofocus'))}${field('Teléfono', inp('phone', '', 'type="tel" placeholder="+56 9 1234 5678"'))}${field('Minutos', inp('minutes', 30, 'type="number"'))}${field('Motivo de la cita', inp('title', '', 'required placeholder="Pantalla de iPhone 13"'))}</div>${field('Notas', '<textarea name="notes"></textarea>')}<button class="btn primary">Agendar</button></form>`);
-    $('#af', m).onsubmit = act(async (e) => { const f = form(e.target); await POST('/appointments', { ...f, starts_at: `${f.date}T${f.time}` }); closeModal(); pageAppointments(el); });
+    const m = modal(`<h2>Agendar cita</h2><form id="af">
+      <details class="field" id="appointment-client"><summary>Buscar cliente existente</summary><div id="appointment-picker"></div></details>
+      <div class="field" id="appointment-linked" hidden></div>
+      <div class="grid g2">${field('Fecha', inp('date', from, 'type="date" required'))}${field('Hora', inp('time', '10:00', 'type="time" required'))}${field('Nombre del cliente', inp('name', '', 'required autofocus'))}${field('Teléfono', inp('phone', '', 'type="tel" placeholder="+56 9 1234 5678"'))}${field('Minutos', inp('minutes', 30, 'type="number"'))}${field('Motivo de la cita', inp('title', '', 'required placeholder="Pantalla de iPhone 13"'))}</div>${field('Notas', '<textarea name="notes"></textarea>')}<button class="btn primary">Agendar</button></form>`);
+    const appointmentForm = $('#af', m);
+    const search = $('#appointment-client', m);
+    const picker = $('#appointment-picker', m);
+    const linked = $('#appointment-linked', m);
+    let customerId = null;
+    customerPicker(picker, (customer) => {
+      customerId = customer.id;
+      appointmentForm.elements.name.value = [customer.first_name, customer.last_name].filter(Boolean).join(' ');
+      appointmentForm.elements.phone.value = customer.phone || '';
+      appointmentForm.elements.name.readOnly = appointmentForm.elements.phone.readOnly = true;
+      linked.innerHTML = `<div class="customer-selected"><span class="ticket-icon" aria-hidden="true">${icon('check')}</span><div><b>${esc(appointmentForm.elements.name.value)}</b><small>Cliente asociado</small></div><button class="btn sm" type="button">Cambiar</button></div>`;
+      linked.hidden = false;
+      search.open = false;
+      m.closest('dialog').dataset.dirty = '1';
+      $('button', linked).onclick = () => {
+        customerId = null;
+        appointmentForm.elements.name.readOnly = appointmentForm.elements.phone.readOnly = false;
+        linked.hidden = true;
+        search.open = true;
+        $('#cq', picker).focus();
+      };
+      appointmentForm.elements.title.focus();
+    }, { canCreate: false });
+    appointmentForm.onsubmit = act(async () => {
+      const { date, time, ...data } = form(appointmentForm);
+      try {
+        await POST('/appointments', { ...data, customer_id: customerId, starts_at: `${date}T${time}` });
+      } catch (error) {
+        if (error.status === 409) {
+          search.open = true;
+          $('#cq', picker).focus();
+        }
+        throw error;
+      }
+      closeModal();
+      await pageAppointments(el);
+    });
   };
 }
 
@@ -1727,7 +1829,9 @@ async function pageReports(el) {
     <div class="card"><h2>Caja registrada</h2>${taxAmounts([['Cobros', r.cash.received], ['Pagos y devoluciones', r.cash.paid], ['Saldo', r.cash.balance]])}</div>
     <div class="card"><h2>Compras y gastos por respaldo</h2>${taxAmounts([...purchaseSummaryRows(r.purchases), ['IVA crédito registrado', r.purchases.iva]])}<a href="#/gastos">Ver gastos</a></div>
     <div class="card"><h2>Ventas diarias</h2>${r.daily.map((x) => `<div class="row small" style="margin:3px 0"><span style="width:84px">${d(x.day)}</span><div class="grow"><div class="bar" style="width:${(x.revenue / max) * 100}%"></div></div><span style="width:80px" class="right">${money(x.revenue)}</span></div>`).join('') || '<div class="muted">Sin ventas en el período.</div>'}</div>
-    <div class="card"><h2>Medios de pago</h2><table>${r.payments_by_method.map((p) => `<tr><td>${esc(label('pay', p.method))}</td><td class="right">${money(p.amount)}</td></tr>`).join('') || '<tr><td class="muted">Sin registros</td></tr>'}</table>
+    <div class="card"><h2>Cobros y devoluciones por medio</h2>${r.payments_by_method.length ? `<div class="table-wrap"><table>
+      <thead><tr><th scope="col">Medio</th><th scope="col" class="right">Cobros</th><th scope="col" class="right">Devoluciones</th><th scope="col" class="right">Neto</th></tr></thead>
+      <tbody>${r.payments_by_method.map((p) => `<tr><td>${p.method === 'unknown' ? 'Sin medio registrado' : esc(label('pay', p.method))}</td><td class="right">${money(p.amount)}</td><td class="right">${money(p.refunded)}</td><td class="right">${money(p.net)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Sin registros en el período.</p>'}
       <h2 style="margin-top:14px">Resumen</h2><table><tr><td>Ventas</td><td class="right">${r.sales.invoices}</td></tr><tr><td>IVA de las ventas</td><td class="right">${money(r.sales.tax)}</td></tr><tr><td>Costo de ventas</td><td class="right">${money(r.sales.cogs)}</td></tr><tr><td>Saldos pendientes</td><td class="right">${money(r.sales.outstanding)}</td></tr></table></div>
     <div class="card"><h2>Equipos más reparados</h2><table>${r.top_repairs.map((x) => `<tr><td>${esc(label('device', x.device))}</td><td class="right">${x.n}</td></tr>`).join('') || '<tr><td class="muted">—</td></tr>'}</table></div>
     <div class="card"><h2>Ítems más vendidos</h2><table>${r.top_items.map((x) => `<tr><td>${esc(x.description)}</td><td class="right">${x.qty}</td><td class="right">${money(x.revenue)}</td></tr>`).join('') || '<tr><td class="muted">—</td></tr>'}</table></div>

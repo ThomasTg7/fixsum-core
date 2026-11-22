@@ -10,7 +10,7 @@
     "directory": "./public",
     "binding": "ASSETS",
     "html_handling": "none",
-    "run_worker_first": ["/api/*", "/mcp", "/mcp/*", "/track/*", "/cotizar", "/cotizar/", "/privacidad", "/health"]
+    "run_worker_first": ["/api/*", "/mcp", "/mcp/*", "/track/*", "/cotizar", "/cotizar/", "/privacidad", "/health", "/planes", "/planes/*", "/contacto", "/contacto/"]
   },
 
   // The shop's database: a Durable Object with built-in SQLite (free plan friendly, nothing to provision).

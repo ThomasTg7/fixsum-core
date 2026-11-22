@@ -96,14 +96,14 @@ add('POST', '/device-passcodes/maintenance', 'admin', (c) => devicePasscodes.mai
 add('GET', '/device-passcodes/access', 'admin', () => devicePasscodes.accessLog());
 
 add('GET', '/customers', 'tech', (c) => S.searchCustomers(c.query));
-add('POST', '/customers', 'tech', (c) => S.saveCustomer(c.body));
-add('GET', '/customers/:id', 'tech', (c) => S.getCustomer(c.id));
+add('POST', '/customers', 'tech', (c) => S.saveCustomer(c.body, null, c.user));
+add('GET', '/customers/:id', 'tech', (c) => S.getCustomer(c.id, c.user));
 add('GET', '/customers/:id/privacy', 'admin', (c) => privacy.list(c.id));
 add('POST', '/customers/:id/privacy', 'admin', (c) => privacy.create(c.id, c.body, c.user));
 add('PUT', '/privacy-requests/:id', 'admin', (c) => privacy.review(c.id, c.body, c.user));
 add('GET', '/privacy-requests/:id/anonymize', 'admin', (c) => privacy.preview(c.id));
 add('POST', '/privacy-requests/:id/anonymize', 'admin', (c) => privacy.anonymize(c.id, c.body, c.user));
-add('PUT', '/customers/:id', 'tech', (c) => S.saveCustomer(c.body, c.id));
+add('PUT', '/customers/:id', 'tech', (c) => S.saveCustomer(c.body, c.id, c.user));
 add('POST', '/customers/:id/store-credit', 'manager', (c) => S.addStoreCredit({ ...c.body, customer_id: c.id }, c.user));
 
 add('GET', '/tickets', 'tech', (c) => S.listTickets({ ...c.query, open: c.query.open === '1', assigned_to: c.query.assigned_to ? Number(c.query.assigned_to) : null, customer_id: c.query.customer_id ? Number(c.query.customer_id) : null }), toolOutputs.list_tickets);

@@ -130,7 +130,7 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     const tracking = await fetch(base + `/track/${tk.tracking_code}`);
     assert.equal(tracking.status, 200);
     const trackingHtml = await tracking.text();
-    assert.match(trackingHtml, /<link rel="icon" href="\/logo-light\.svg"/);
+    assert.match(trackingHtml, /<link rel="icon" href="\/logo\.svg"/);
     assert.match(trackingHtml, /<script src="\/theme\.js"><\/script>/);
     await call('POST', `/api/tickets/${tk.id}/notes`, { type: 'internal', body: 'secret' });
     await call('POST', `/api/tickets/${tk.id}/notes`, { type: 'diagnostic', body: 'Screen replaced' });
@@ -156,6 +156,69 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     assert.equal((await call('GET', `/api/items/${part.id}`)).body.stock, 1);
     await call('POST', `/api/invoices/${inv.id}/void`);
     assert.equal((await call('GET', `/api/items/${part.id}`)).body.stock, 2);
+  });
+
+  await t.test('anulación: revierte las salidas originales de stock una sola vez', async () => {
+    const product = (await call('POST', '/api/items', { name: 'Repuesto reclasificado', stock: 5, price: 11900 })).body;
+    const service = (await call('POST', '/api/items', { name: 'Servicio reclasificado', kind: 'service', price: 5950 })).body;
+    const sale = (await call('POST', '/api/invoices', { lines: [
+      { item_id: product.id, qty: 1 }, { item_id: product.id, qty: 2 }, { item_id: service.id },
+    ] })).body;
+    const item = async (id) => (await call('GET', `/api/items/${id}`)).body;
+    assert.equal((await item(product.id)).stock, 2);
+    assert.equal((await call('PUT', `/api/items/${product.id}`, { kind: 'service' })).status, 200);
+    assert.equal((await call('PUT', `/api/items/${service.id}`, { kind: 'product' })).status, 200);
+    for (const response of await Promise.all([call('POST', `/api/invoices/${sale.id}/void`), call('POST', `/api/invoices/${sale.id}/void`)])) {
+      assert.equal(response.status, 200);
+    }
+    const returned = await item(product.id);
+    assert.equal(returned.stock, 5);
+    const moves = returned.moves.filter((move) => move.invoice_id === sale.id);
+    const exits = moves.filter((move) => move.reason === 'Sale');
+    const reversals = moves.filter((move) => move.reason === 'Void');
+    assert.equal(exits.length, 2);
+    assert.equal(reversals.length, 2);
+    for (const exit of exits) assert.equal(reversals.find((move) => move.reverses_move_id === exit.id).qty, -exit.qty);
+    assert.equal((await item(service.id)).stock, 0);
+  });
+
+  await t.test('caja: conserva el cobro tras anular y registra el medio real de devolución', async () => {
+    const { to: date } = (await call('GET', '/api/reports')).body;
+    const later = new Date(Date.parse(date) + 86400000).toISOString().slice(0, 10);
+    const report = async (from, to = from) => {
+      const response = await call('GET', '/api/reports?' + new URLSearchParams({ from, to }));
+      assert.equal(response.status, 200);
+      return response.body;
+    };
+    const amount = (r, method) => r.payments_by_method.find((x) => x.method === method)?.amount ?? 0;
+    const prior = await report(date);
+    const order = (await call('POST', '/api/tickets', { customer_id: cust.id, estimate: 11900, deposit: { amount: 3000, method: 'cash' } })).body;
+    const sale = (await call('POST', `/api/tickets/${order.id}/invoice`, { payments: [{ method: 'card' }] })).body;
+    const beforeVoid = await report(date);
+    assert.equal(amount(beforeVoid, 'cash') - amount(prior, 'cash'), 3000);
+    assert.equal(amount(beforeVoid, 'card') - amount(prior, 'card'), 8900);
+    assert.equal((await call('POST', `/api/invoices/${sale.id}/void`)).status, 200);
+    const afterVoid = await report(date);
+    assert.deepEqual(afterVoid.cash, beforeVoid.cash);
+    assert.deepEqual(afterVoid.payments_by_method, beforeVoid.payments_by_method);
+
+    const refund = { kind: 'devolucion_venta', date: later, invoice_id: sale.id, amount: 5000,
+      reference: 'Devolución de ensayo por transferencia', payment_method: 'transfer' };
+    assert.equal((await call('POST', '/api/tax/movements', { ...refund, payment_method: 'store_credit' })).status, 400);
+    const recorded = await call('POST', '/api/tax/movements', refund);
+    assert.equal(recorded.status, 200);
+    assert.equal(recorded.body.payment_method, 'transfer');
+    assert.equal((await call('POST', '/api/tax/movements', refund)).body.id, recorded.body.id);
+    assert.equal((await call('POST', '/api/tax/movements', { ...refund, payment_method: 'cash' })).status, 409);
+    const oldClient = await call('POST', '/api/tax/movements', { ...refund, amount: 3900, reference: 'Devolución sin medio', payment_method: null });
+    assert.equal(oldClient.status, 200);
+    assert.deepEqual((await report(date)).payments_by_method, beforeVoid.payments_by_method);
+    const refunded = await report(later);
+    assert.deepEqual(refunded.cash, { received: 0, paid: 8900, balance: -8900 });
+    assert.deepEqual(refunded.payments_by_method, [
+      { method: 'transfer', amount: 0, refunded: 5000, net: -5000 },
+      { method: 'unknown', amount: 0, refunded: 3900, net: -3900 },
+    ]);
   });
 
   await t.test('POS: retrying a sale records one invoice, payment and stock deduction', async () => {
@@ -211,6 +274,72 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     const rec = (await call('POST', `/api/purchase-orders/${po.id}/receive`, {})).body;
     assert.equal(rec.status, 'received');
     assert.equal((await call('GET', `/api/items/${part.id}`)).body.stock, 7);
+  });
+
+  await t.test('abonos: reintentar un abono confirmado registra un solo movimiento', async () => {
+    const order = (await call('POST', '/api/tickets', { customer_id: cust.id, estimate: 25000 })).body;
+    const url = `/api/tickets/${order.id}/deposits`;
+    const deposit = { amount: 5000, method: 'transfer', operation_id: 'deposit-retry-test-0001' };
+    const original = await fetch(base + url, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify(deposit),
+    });
+    assert.equal(original.status, 200);
+    await original.body.cancel();
+    const [retry, concurrent] = await Promise.all([call('POST', url, deposit), call('POST', url, deposit)]);
+    for (const result of [retry, concurrent]) {
+      assert.equal(result.status, 200);
+      assert.equal(result.body.id, order.id);
+      assert.equal(result.body.deposit_total, 5000);
+      assert.equal(result.body.deposits.length, 1);
+    }
+    assert.equal((await call('POST', url, { ...deposit, amount: 6000 })).status, 409);
+    const invoice = (await call('POST', `/api/tickets/${order.id}/invoice`)).body;
+    assert.equal(invoice.paid, 5000);
+    const afterInvoicing = await call('POST', url, deposit);
+    assert.equal(afterInvoicing.status, 200);
+    assert.equal(afterInvoicing.body.invoice_id, invoice.id);
+    assert.equal(afterInvoicing.body.deposits.length, 1);
+    assert.equal((await call('POST', `/api/invoices/${invoice.id}/payments`, deposit)).status, 409);
+  });
+
+  await t.test('pagos: REST y MCP deduplican un pago parcial y permiten corregir un intento rechazado', async () => {
+    const key = (await call('POST', '/api/api-keys', { name: 'Reintentos de caja', profile: 'operate' })).body.key;
+    const headers = { cookie: '', authorization: `Bearer ${key}` };
+    const client = new Client({ name: 'retry-test', version: '1' });
+    await client.connect(mcpTransport(key));
+    try {
+      const order = (await call('POST', '/api/tickets', { customer_id: cust.id, estimate: 25000 })).body;
+      const deposit = { ticket_id: order.id, amount: 5000, operation_id: 'mcp-deposit-retry-0001' };
+      const firstDeposit = await client.callTool({ name: 'record_deposit', arguments: deposit });
+      const retryDeposit = await call('POST', `/api/tickets/${order.id}/deposits`, { ...deposit, ticket_id: order.id + 1 }, headers);
+      assert.equal(firstDeposit.structuredContent.deposit_total, 5000);
+      assert.equal(retryDeposit.status, 200);
+      assert.equal(retryDeposit.body.deposits.length, 1);
+
+      const invoice = (await call('POST', `/api/tickets/${order.id}/invoice`)).body;
+      const url = `/api/invoices/${invoice.id}/payments`;
+      const payment = { amount: 7000, method: 'card', operation_id: 'payment-retry-test-0001' };
+      assert.equal((await call('POST', url, { ...payment, operation_id: 'short' }, headers)).status, 400);
+      assert.equal((await call('POST', url, { ...payment, amount: 99999 }, headers)).status, 400);
+      const original = await fetch(base + url, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', authorization: headers.authorization }, body: JSON.stringify(payment),
+      });
+      assert.equal(original.status, 200);
+      await original.body.cancel();
+      const retry = await client.callTool({ name: 'record_payment', arguments: { ...payment, invoice_id: invoice.id } });
+      assert.equal(retry.isError, undefined);
+      assert.deepEqual([retry.structuredContent.paid, retry.structuredContent.balance, retry.structuredContent.payments.length], [12000, 13000, 2]);
+      assert.equal((await call('POST', url, { ...payment, reference: 'Otro' }, headers)).status, 409);
+
+      const finalPayment = { operation_id: 'payment-retry-test-0002' };
+      const [first, second] = await Promise.all([call('POST', url, finalPayment, headers), call('POST', url, finalPayment, headers)]);
+      for (const result of [first, second]) {
+        assert.equal(result.status, 200);
+        assert.deepEqual([result.body.paid, result.body.balance, result.body.payments.length], [25000, 0, 3]);
+      }
+    } finally {
+      await client.close();
+    }
   });
 
   await t.test('deposits apply to the invoice; repair-type profit, job time and commission show in reports', async () => {
@@ -351,6 +480,43 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     assert.equal((await call('GET', '/api/me')).status, 200);
   });
 
+  await t.test('clientes: REST y MCP muestran cada historial solo con su permiso de lectura', async () => {
+    const customer = (await call('POST', '/api/customers', { first_name: 'Permisos de historial' })).body;
+    const order = (await call('POST', '/api/tickets', { customer_id: customer.id, estimate: 11900 })).body;
+    const invoice = (await call('POST', `/api/tickets/${order.id}/invoice`)).body;
+    const path = `/api/customers/${customer.id}`;
+    const session = (await call('GET', path)).body;
+    assert.deepEqual([session.tickets[0].id, session.invoices[0].id], [order.id, invoice.id]);
+    for (const areas of [[], ['tickets:read'], ['sales:read']]) {
+      const key = (await call('POST', '/api/api-keys', { name: 'Historial del cliente', scopes: ['customers:read', 'customers:write', ...areas] })).body.key;
+      const headers = { cookie: '', authorization: `Bearer ${key}` };
+      const checkHistory = (record) => {
+        assert.equal(record.tickets?.[0]?.id, areas.includes('tickets:read') ? order.id : undefined);
+        assert.equal(record.invoices?.[0]?.id, areas.includes('sales:read') ? invoice.id : undefined);
+        if (!areas.includes('tickets:read')) assert.equal(Object.hasOwn(record, 'tickets'), false);
+        if (!areas.includes('sales:read')) assert.equal(Object.hasOwn(record, 'invoices'), false);
+      };
+      for (const result of [
+        await call('GET', path, null, headers),
+        await call('PUT', path, { last_name: 'Prueba' }, headers),
+        await call('POST', path + '/store-credit', { amount: 100, reason: 'Prueba' }, headers),
+      ]) {
+        assert.equal(result.status, 200);
+        checkHistory(result.body);
+      }
+      const client = new Client({ name: 'customer-history-test', version: '1' });
+      await client.connect(mcpTransport(key));
+      try {
+        const detail = await client.callTool({ name: 'get_customer', arguments: { customer_id: customer.id } });
+        checkHistory(detail.structuredContent);
+        const record = await client.callTool({ name: 'fetch', arguments: { id: `customer:${customer.id}` } });
+        checkHistory(JSON.parse(record.structuredContent.text));
+      } finally {
+        await client.close();
+      }
+    }
+  });
+
   await t.test('MCP: rejects without key, works with key', async () => {
     const bad = await fetch(base + '/mcp', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
     assert.equal(bad.status, 401);
@@ -367,6 +533,7 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
     const monthlyTax = await client.callTool({ name: 'tax_summary', arguments: { period: '2001-02' } });
     assert.equal(monthlyTax.structuredContent.period, '2001-02');
     assert.ok(Object.hasOwn(monthlyTax.structuredContent, 'remanente_anterior'));
+    assert.equal(monthlyTax.structuredContent.iva_sin_credito, 0);
     const annualTax = await client.callTool({ name: 'tax_summary', arguments: { year: 2001 } });
     assert.equal(annualTax.structuredContent.meses.length, 12);
     assert.equal(listed.find((x) => x.name === 'get_ticket').title, 'Consultar orden de trabajo');
@@ -584,15 +751,72 @@ test('setup, tickets, inventory, invoices, MCP', async (t) => {
   });
 });
 
+test('agenda: las fechas son válidas y un teléfono compartido exige elegir al cliente', async () => {
+  const first = (await call('POST', '/api/customers', { first_name: 'Ana Agenda', phone: '+56 9 4444 3344' })).body;
+  const chosen = (await call('POST', '/api/customers', { first_name: 'Rosa Agenda', phone: '944443344' })).body;
+  const unique = (await call('POST', '/api/customers', { first_name: 'Cliente único', phone: '(9) 4444-3355' })).body;
+  const date = '2028-02-29';
+  const appointment = { starts_at: date + 'T10:30:00', title: 'Revisión de equipo' };
+  const list = '/api/appointments?from=' + date + '&to=' + date;
+  assert.deepEqual((await call('GET', list)).body, []);
+  for (const starts_at of ['2027-02-29T10:30', '2028-13-40T29:99', date + 'T24:00', date + 'T10:30Z']) {
+    assert.equal((await call('POST', '/api/appointments', { ...appointment, starts_at })).status, 400);
+  }
+  const shared = await call('POST', '/api/appointments', { ...appointment, name: chosen.first_name, phone: first.phone });
+  assert.equal(shared.status, 409);
+  assert.match(shared.body.error, /comparten este teléfono/);
+  assert.deepEqual((await call('GET', list)).body, []);
+  const reserved = await call('POST', '/api/appointments', { ...appointment, phone: first.phone, customer_id: chosen.id });
+  assert.equal(reserved.status, 200);
+  assert.deepEqual([reserved.body.customer_id, reserved.body.starts_at], [chosen.id, date + 'T10:30']);
+  const automatic = await call('POST', '/api/appointments', { ...appointment, phone: '+56 9 4444 3355' });
+  assert.equal(automatic.status, 200);
+  assert.equal(automatic.body.customer_id, unique.id);
+  const unlinked = await call('POST', '/api/appointments', { ...appointment, phone: '+56 9 4444 3366' });
+  assert.equal(unlinked.status, 200);
+  assert.equal(unlinked.body.customer_id, null);
+
+  const path = '/api/appointments/' + reserved.body.id;
+  assert.equal((await call('PUT', path, { starts_at: date + 'T10:67' })).status, 400);
+  assert.equal((await call('GET', list)).body.find((row) => row.id === reserved.body.id).starts_at, date + 'T10:30');
+  const moved = await call('PUT', path, { starts_at: date + 'T11:45:10' });
+  assert.equal(moved.status, 200);
+  assert.deepEqual([moved.body.starts_at, moved.body.customer_id], [date + 'T11:45', chosen.id]);
+
+  const { timezone } = (await call('GET', '/api/settings')).body;
+  try {
+    assert.equal((await call('PUT', '/api/settings', { timezone: 'America/New_York' })).status, 200);
+    for (const [method, url] of [['POST', '/api/appointments'], ['PUT', path]]) {
+      assert.equal((await call(method, url, { ...appointment, starts_at: '2024-03-10T02:30' })).status, 400);
+    }
+  } finally {
+    await call('PUT', '/api/settings', { timezone });
+  }
+  const key = (await call('POST', '/api/api-keys', { name: 'Agenda', scopes: ['appointments:write'] })).body.key;
+  const client = new Client({ name: 'appointment-test', version: '1' });
+  await client.connect(mcpTransport(key));
+  try {
+    const conflict = await client.callTool({ name: 'book_appointment', arguments: { ...appointment, phone: first.phone } });
+    assert.equal(conflict.isError, true);
+    assert.match(conflict.content[0].text, /comparten este teléfono/);
+    const accepted = await client.callTool({ name: 'book_appointment', arguments: { ...appointment, phone: first.phone, customer_id: chosen.id } });
+    assert.equal(accepted.structuredContent.customer_id, chosen.id);
+  } finally {
+    await client.close();
+  }
+});
+
 test('chile: recursos de apariencia clara y oscura', async () => {
   const html = await fetch(base + '/');
-  assert.match(await html.text(), /<script src="\/theme\.js"><\/script>/);
+  const markup = await html.text();
+  assert.match(markup, /<script src="\/theme\.js"><\/script>/);
+  assert.match(markup, /<link rel="icon" href="\/logo\.svg"/);
+  assert.match(markup, /<link rel="stylesheet" href="\/brand\.css"/);
   const theme = await fetch(base + '/theme.js');
   assert.equal(theme.status, 200);
   assert.match(theme.headers.get('content-security-policy'), /script-src 'self'/);
   const source = await theme.text();
   const applied = {};
-  const favicon = {};
   const picker = { matches: () => true, value: 'system' };
   const events = {};
   const system = { matches: true, addEventListener: (event, handler) => { events[event] = handler; } };
@@ -603,15 +827,14 @@ test('chile: recursos de apariencia clara y oscura', async () => {
     window: { addEventListener: (event, handler) => { events[event] = handler; } },
     document: {
       documentElement: { dataset: applied },
-      querySelector: () => favicon,
       querySelectorAll: () => [picker],
       addEventListener: (event, handler) => { events.pick = handler; },
     },
   });
-  assert.deepEqual([applied.theme, picker.value, favicon.href], ['light', 'light', '/logo-light.svg']);
+  assert.deepEqual([applied.theme, picker.value], ['light', 'light']);
   picker.value = 'dark';
   events.pick({ target: picker });
-  assert.deepEqual([applied.theme, saved, favicon.href], ['dark', 'dark', '/logo-dark.svg']);
+  assert.deepEqual([applied.theme, saved], ['dark', 'dark']);
   system.matches = false;
   events.change();
   assert.equal(applied.theme, 'dark');
@@ -624,15 +847,12 @@ test('chile: recursos de apariencia clara y oscura', async () => {
   saved = null;
   events.storage({ key: 'orp-theme' });
   assert.deepEqual([applied.theme, picker.value], ['light', 'light']);
-  const logos = await Promise.all(['light', 'dark'].map(async (name) => {
-    const response = await fetch(`${base}/logo-${name}.svg`);
-    assert.equal(response.status, 200);
-    assert.match(response.headers.get('content-type'), /^image\/svg\+xml/);
-    const svg = await response.text();
-    assert.match(svg, /<svg\b/);
-    return svg;
-  }));
-  assert.notEqual(logos[0], logos[1]);
+  const [logo, brand] = await Promise.all([fetch(base + '/logo.svg'), fetch(base + '/brand.css')]);
+  assert.equal(logo.status, 200);
+  assert.match(logo.headers.get('content-type'), /^image\/svg\+xml/);
+  assert.match(await logo.text(), /<rect[^>]+fill="#5234bb"/i);
+  assert.equal(brand.status, 200);
+  assert.match(await brand.text(), /--lavender: #dcd1ff;/);
 });
 
 test('chile: el navegador recibe la carga inicial y el diálogo nativo', async () => {
@@ -856,6 +1076,48 @@ test('chile: reportes en neto', async () => {
   const after = (await call('GET', '/api/reports')).body;
   assert.equal(after.sales.net_revenue - before.sales.net_revenue, 10000);
   assert.equal(after.sales.gross_profit - before.sales.gross_profit, 5000);
+});
+
+test('inventario: el conteo de stock bajo supera el límite de la lista y excluye servicios e inactivos', async () => {
+  const prior = (await call('GET', '/api/reports')).body.low_stock;
+  const recorded = [];
+  try {
+    for (let index = 0; index < 24; index++) {
+      const result = await call('POST', '/api/items', { name: `Repuesto bajo mínimo ${index}`, stock: 0, min_stock: 2 });
+      assert.equal(result.status, 200);
+      recorded.push(result.body.id);
+    }
+    const service = await call('POST', '/api/items', { name: 'Servicio excluido del stock', kind: 'service', min_stock: 2 });
+    assert.equal(service.status, 200);
+    recorded.push(service.body.id);
+    const inactive = recorded.shift();
+    assert.equal((await call('DELETE', `/api/items/${inactive}`)).status, 200);
+    assert.equal((await call('GET', '/api/reports')).body.low_stock, prior + 23);
+  } finally {
+    for (const itemId of recorded) await call('DELETE', `/api/items/${itemId}`);
+  }
+});
+
+test('saldo a favor: el ajuste se revierte si falla la auditoría', () => {
+  require('node:child_process').execFileSync(process.execPath, ['--no-warnings', '-e', `
+    const assert = require('node:assert/strict');
+    const db = require('./src/db');
+    const driver = require('./src/drivers/node').nodeDriver(':memory:');
+    db.setDriver(driver);
+    db.migrate();
+    const S = require('./src/services');
+    const customer = S.saveCustomer({ first_name: 'Cliente de prueba' });
+    const actor = { name: 'Encargado de prueba' };
+    const input = { customer_id: customer.id, amount: 1500, reason: 'Ajuste de prueba' };
+    driver.exec("CREATE TRIGGER reject_audit BEFORE INSERT ON audit_log BEGIN SELECT RAISE(ABORT, 'fallo de prueba'); END");
+    assert.throws(() => S.addStoreCredit(input, actor), /fallo de prueba/);
+    assert.equal(S.getCustomer(customer.id).store_credit, 0);
+    driver.exec('DROP TRIGGER reject_audit');
+    assert.equal(S.addStoreCredit(input, actor).store_credit, 1500);
+    const detail = JSON.parse(db.get("SELECT detail FROM audit_log WHERE action = 'store_credit'").detail);
+    assert.deepEqual([detail.balance_before, detail.balance_after], [0, 1500]);
+    driver.close();
+  `], { stdio: 'inherit' });
 });
 
 test('chile: migración de estados de OT existentes', () => {
@@ -1119,14 +1381,18 @@ test('chile: gastos', async () => {
 test('chile: factura del proveedor al recepcionar una OC', async () => {
   assert.equal((await call('POST', '/api/login', { email: 'o@x.com', password: 'password123' })).status, 200);
   const item = (await call('POST', '/api/items', { name: 'Repuesto de OC', stock: 1, cost: 2000 })).body;
+  const otherItem = (await call('POST', '/api/items', { name: 'Segundo repuesto de OC' })).body;
   const created = await call('POST', '/api/purchase-orders', {
-    supplier: 'Repuestos del Centro', lines: [{ item_id: item.id, qty: 4, unit_cost: 2500 }],
+    supplier: 'Repuestos del Centro', lines: [
+      { item_id: item.id, qty: 4, unit_cost: 2500 },
+      { item_id: otherItem.id, qty: 2, unit_cost: 7500 },
+    ],
   });
   assert.equal(created.status, 200);
   const po = created.body;
   const supplier_invoice = { folio: '99', date: '2026-10-10', net: 100000, po_id: 99999, supplier_name: 'Ignorar' };
   const path = `/api/purchase-orders/${po.id}/receive`;
-  const lines = [{ line_id: po.lines[0].id, qty: 2 }];
+  const lines = po.lines.map((line) => ({ line_id: line.id, qty: line.item_id === item.id ? 2 : 1 }));
   const expenses = async () => (await call('GET', '/api/expenses?from=2026-10-10&to=2026-10-10')).body.filter((e) => e.po_id === po.id);
   const received = await call('POST', path, { po_id: 99999, lines, supplier_invoice });
   assert.equal(received.status, 200);
@@ -1136,20 +1402,33 @@ test('chile: factura del proveedor al recepcionar una OC', async () => {
   const [expense] = records;
   assert.deepEqual([expense.doc_type, expense.folio, expense.is_inventory, expense.iva, expense.iva_credit], ['factura', '99', 1, 19000, 1]);
   assert.deepEqual([expense.category, expense.supplier_name], ['Repuestos e insumos (inventario)', po.supplier]);
+  assert.equal(expense.inventory_qty, 3);
+  const stock = async (id) => {
+    const { body } = await call('GET', `/api/items/${id}`);
+    return [body.stock, body.cost];
+  };
+  assert.deepEqual(await stock(item.id), [3, 14000]);
+  assert.deepEqual(await stock(otherItem.id), [1, 60000]);
 
   // A duplicate or an invalid invoice leaves the partial receipt unchanged.
   for (const invoice of [supplier_invoice, { ...supplier_invoice, folio: '100', net: -1 }]) {
     assert.equal((await call('POST', path, { lines, supplier_invoice: invoice })).status, 400);
     const unchanged = (await call('GET', `/api/purchase-orders/${po.id}`)).body;
-    assert.deepEqual([unchanged.status, unchanged.lines[0].received_qty], ['partial', 2]);
-    assert.equal((await call('GET', `/api/items/${item.id}`)).body.stock, 3);
+    assert.equal(unchanged.status, 'partial');
+    for (const line of unchanged.lines) assert.equal(line.received_qty, line.item_id === item.id ? 2 : 1);
+    assert.deepEqual(await stock(item.id), [3, 14000]);
+    assert.deepEqual(await stock(otherItem.id), [1, 60000]);
     assert.deepEqual((await expenses()).map((e) => e.id), [expense.id]);
   }
   const edited = await call('PUT', `/api/expenses/${expense.id}`, { description: 'Nota', is_inventory: 0, po_id: null });
   assert.deepEqual([edited.body.po_id, edited.body.is_inventory], [po.id, 1]);
+  assert.equal((await call('PUT', `/api/expenses/${expense.id}`, { net: 90000 })).status, 400);
+  assert.equal((await call('DELETE', `/api/expenses/${expense.id}`)).status, 400);
   const completed = await call('POST', path, {});
   assert.equal(completed.body.status, 'received');
   assert.deepEqual((await expenses()).map((e) => e.id), [expense.id]);
+  assert.deepEqual(await stock(item.id), [5, 9400]);
+  assert.deepEqual(await stock(otherItem.id), [2, 33750]);
 });
 
 test('chile: honorarios', async () => {
@@ -1246,6 +1525,33 @@ test('chile: sueldos', async () => {
   assert.equal((await call('DELETE', `/api/payroll/${simple.body.id}`)).status, 404);
 });
 
+test('impuestos: la pantalla separa los PPM registrados de los pendientes y muestra el IDPC según el régimen', async () => {
+  const response = await fetch(base + '/finanzas.js');
+  assert.equal(response.status, 200);
+  const source = await response.text();
+  const month = { period: '2026-11', ppm: null, ppm_pagado: 0, renta: {}, pendientes: [] };
+  const render = async (regime, annual = {}) => {
+    const view = {};
+    await runInNewContext(source + '\npageImpuestos(view);', {
+      view, URLSearchParams, location: { hash: '#/impuestos' },
+      GET: (url) => url.startsWith('/tax/month') ? month : {
+        year: 2026, regime, meses: [month], idpc: null, ppm_pagado: 0, ppm_acumulado: null, ...annual,
+      },
+      esc: (value) => String(value ?? ''), pageTop: (title) => title, inp: () => '',
+      money: (amount) => new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP' }).format(amount),
+      $: () => ({}), act: (callback) => callback,
+    });
+    return view.innerHTML;
+  };
+  const pending = await render(null);
+  assert.match(pending, /Impuesto de Primera Categoría \(IDPC\) estimado<\/th><td class="right">Pendiente/);
+  assert.match(pending, /Pagos Provisionales Mensuales \(PPM\) estimados del año<\/th><td class="right">Pendiente/);
+  assert.match(pending, /Pagos Provisionales Mensuales \(PPM\) pagados y registrados<\/th><td class="right">\$0/);
+  assert.doesNotMatch(pending, /Caja registrada|Resultado comercial|Total F29/);
+  assert.doesNotMatch(await render('14D8'), /Impuesto de Primera Categoría \(IDPC\) estimado/);
+  assert.match(await render('14D3', { idpc: 19000, ppm_pagado: 5000 }), /pagados y registrados<\/th><td class="right">\$5\.000/);
+});
+
 test('chile: caja, documentos externos, remanente e imputación de PPM', async () => {
   assert.equal((await call('POST', '/api/login', { email: 'o@x.com', password: 'password123' })).status, 200);
   const parameters = { regime: '14D3', ppm_bracket: 'hasta_50000', reduced_idpc: true, source: 'Antecedentes ficticios' };
@@ -1277,13 +1583,24 @@ test('chile: caja, documentos externos, remanente e imputación de PPM', async (
   const expense = (await call('POST', '/api/expenses', { date: '2026-12-13', doc_type: 'factura', net: 300000, iva_credit: true, folio: '82002609' })).body;
   assert.equal((await postDocument({ direction: 'compra', type: 'factura', date: expense.date, issuer_rut: '12.345.678-5',
     folio: '82002609', iva: 57000, expense_id: expense.id, reconciled: true })).status, 200);
+  const noCredit = await call('POST', '/api/expenses', { date: expense.date, doc_type: 'factura',
+    net: 100000, iva_credit: false, folio: '82002610' });
+  assert.equal(noCredit.status, 200);
+  const excludedDocument = await postDocument({ direction: 'compra', type: 'factura', date: expense.date, issuer_rut: '12.345.678-5',
+    folio: '82002610', iva: 19000, expense_id: noCredit.body.id, reconciled: true });
+  assert.equal(excludedDocument.status, 200);
+  assert.equal((await month('2026-12')).iva_credito, 57000);
+  assert.equal((await month('2026-12')).iva_sin_credito, 19000);
+  const creditNote = await postDocument({ direction: 'compra', type: 'nota_credito', date: '2026-12-16',
+    issuer_rut: '12.345.678-5', folio: '82002611', iva: 3800, reference_id: excludedDocument.body.id, reconciled: true });
+  assert.equal(creditNote.status, 200);
   const payment = { kind: 'pago_proveedor', date: '2026-12-20', expense_id: expense.id, amount: 119000, reference: 'transferencia-ficticia-2026-12' };
   const paid = await postMovement(payment);
   assert.equal(paid.status, 200, JSON.stringify(paid.body));
   assert.equal((await postMovement(payment)).body.id, paid.body.id);
   assert.equal((await postMovement({ ...payment, reference: 'otro', amount: 238001 })).status, 400);
   const december = await month('2026-12');
-  assert.deepEqual([december.iva_debito, december.iva_credito, december.remanente_siguiente, december.renta.pagados, december.ppm_pagado], [19000, 57000, 38000, 100000, 0]);
+  assert.deepEqual([december.iva_debito, december.iva_credito, december.iva_sin_credito, december.remanente_siguiente, december.renta.pagados, december.ppm_pagado], [19000, 57000, 15200, 38000, 100000, 0]);
   assert.equal((await month('2027-01')).remanente_anterior, null);
   for (const [date, amount] of [['2027-01-01', 70000], ['2027-02-01', 71000]]) {
     assert.equal((await postMovement({ kind: 'utm', date, amount, reference: 'Valores ficticios' })).status, 200);
@@ -1315,7 +1632,9 @@ test('chile: los cobros y reversas de enero conservan la venta original de dicie
     L.movement({ kind:'pago_proveedor', date:'2026-12-12', amount:47600, expense_id:expense.id, reference:'pago parcial compra' }, actor);
     S.recordItemPurchase(item.id, { qty:1, net:40000, date:'2027-01-10', doc_type:'factura', folio:'12', iva_credit:true }, actor);
     const sale = S.createInvoice({ lines:[{ item_id:item.id }] }, actor);
-    db.run('UPDATE invoices SET created_at=? WHERE id=?','2026-12-28T16:00:00Z',sale.id);
+    // Model a sale made before stock movements carried invoice IDs.
+    db.run('UPDATE invoices SET created_at=?, stock_moves_linked=0 WHERE id=?','2026-12-28T16:00:00Z',sale.id);
+    db.run("UPDATE stock_moves SET created_at=?, invoice_id=NULL WHERE invoice_id=? AND reason='Sale'",'2026-12-28T16:00:00Z',sale.id);
     const original = L.document({direction:'venta',type:'boleta',date:'2026-12-28',issuer_rut:'76.086.428-5',folio:'15',iva:19000,reconciled:true,invoice_id:sale.id},actor);
     for (const day of ['2027-01-05','2027-01-06']) {
       const current = S.recordPayment({ invoice_id:sale.id, amount:59500 }, actor);
@@ -1330,6 +1649,7 @@ test('chile: los cobros y reversas de enero conservan la venta original de dicie
     assert.equal(F.taxMonth('2027-01').caja.paid,15);
     const closing = L.close('2026-12',{source:'Revisión de prueba'},actor);
     assert.equal(L.close('2026-12',{source:'Revisión de prueba'},actor).id,closing.id);
+    S.saveItem({ kind:'service' }, item.id, actor);
     S.voidInvoice(sale.id,actor);
     S.voidInvoice(sale.id,actor);
     db.run('UPDATE invoices SET voided_at=? WHERE id=?','2027-01-20T16:00:00Z',sale.id);
@@ -1506,7 +1826,34 @@ test('seguimiento: la caída temporal ofrece reintento y el enlace revocado tien
   assert.doesNotMatch(controls.tracking.innerHTML, /Reintentar/);
 });
 
-test('demo: vitrina, acceso sin credenciales y orden aislada por navegador', () => {
+test('planes: la portada pública y el formulario están disponibles junto al acceso del taller', async () => {
+  const landing = await fetch(base + '/planes');
+  assert.equal(landing.status, 200);
+  const html = await landing.text();
+  for (const plan of ['esencial', 'profesional', 'equipo']) {
+    assert.ok(html.includes('/contacto?plan=' + plan));
+  }
+  assert.match(html, /class="phone-model"/);
+  assert.doesNotMatch(html, /fixsum-local\.webp/);
+  for (const asset of ['fixsum-panel.webp', 'fixsum-seguimiento.webp']) {
+    assert.match((await fetch(base + '/' + asset)).headers.get('content-type'), /^image\/webp/);
+  }
+  const response = await fetch(base + '/contacto?plan=profesional');
+  assert.equal(response.status, 200);
+  const form = await response.text();
+  assert.match(form, /id="contact-form"/);
+  const config = await fetch(base + '/planes/config');
+  assert.equal(config.status, 200);
+  assert.equal(config.headers.get('cache-control'), 'no-store');
+  assert.equal((await config.json()).demo, false);
+  const prices = { esencial: 14990, profesional: 29990, equipo: 49990 };
+  for (const [plan, price] of Object.entries(prices)) {
+    assert.ok(html.includes('$' + price.toLocaleString('es-CL')));
+    assert.ok(form.includes(`value="${plan}" data-price="${price}"`));
+  }
+});
+
+test('demo: portada de planes, vitrina y orden aislada por navegador', () => {
   const { execFileSync } = require('node:child_process');
   execFileSync(process.execPath, ['--no-warnings', '-e', `
     const assert = require('node:assert/strict');
@@ -1541,8 +1888,18 @@ test('demo: vitrina, acceso sin credenciales y orden aislada por navegador', () 
       const second = browser();
       const landing = await first('/');
       assert.equal(landing.status, 200);
-      assert.match(landing.data, /Cotizar mi reparación/);
-      assert.ok(landing.headers['content-security-policy'].includes('frame-src https://www.google.com'));
+      assert.match(landing.data, /Planes mensuales para tu taller/);
+      assert.ok(landing.data.includes('/contacto?plan=profesional'));
+      assert.equal(landing.headers['x-robots-tag'], 'noindex');
+      assert.ok(!landing.headers['content-security-policy'].includes('frame-src'));
+      process.env.FIXSUM_CONTACT_EMAIL = 'ventas@example.invalid';
+      assert.deepEqual(JSON.parse((await first('/planes/config')).data), { demo: true, contact_email: 'ventas@example.invalid' });
+      process.env.FIXSUM_CONTACT_EMAIL = 'correo inválido';
+      assert.equal(JSON.parse((await first('/planes/config')).data).contact_email, '');
+      const retail = await first('/servicio-tecnico');
+      assert.match(retail.data, /Cotizar mi reparación/);
+      assert.ok(retail.headers['content-security-policy'].includes('frame-src https://www.google.com'));
+      assert.equal(new URL((await first('/cotizar')).headers.location).pathname, '/servicio-tecnico');
       for (const asset of ['fixsum-local.webp', 'fixsum-phone-screen.webp', 'fixsum-phone-body.webp']) {
         assert.equal((await first('/' + asset)).headers['content-type'], 'image/webp');
       }

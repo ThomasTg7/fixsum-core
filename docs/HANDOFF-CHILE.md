@@ -1,4 +1,4 @@
-# OpenRepairPOS Chile — nota para retomar
+# Fixsum Chile — nota para retomar
 
 Rama `chile`. Las fases 0 a 3 del plan de adaptación están marcadas en [PLAN-CHILE.md](PLAN-CHILE.md). La búsqueda de repuestos por proveedor configurable está implementada y parte desactivada.
 

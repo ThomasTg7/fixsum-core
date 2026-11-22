@@ -1,8 +1,8 @@
-# OpenRepairPOS Chile — Plan de implementación
+# Fixsum Chile — Plan de implementación
 
 > **Para el agente que ejecuta (GPT):** ejecuta **una fase por sesión**, en orden. Antes de empezar lee `AGENTS.md` y este archivo completo. Marca cada `- [ ]` como `- [x]` cuando lo termines. No avances de fase si `npm test` no está en verde. Si una instrucción de este plan choca con el código real, detente y explica el conflicto en vez de improvisar.
 
-**Objetivo:** convertir OpenRepairPOS en un sistema para servicios técnicos chilenos, 100% en español de Chile, con precios en CLP con IVA incluido, boleta/factura con RUT (sin conexión al SII) y un módulo de finanzas que estime IVA mensual (F29), PPM, impuesto a la renta, gastos, honorarios y sueldos.
+**Objetivo:** adaptar Fixsum a los servicios técnicos chilenos, 100% en español de Chile, con precios en CLP con IVA incluido, boleta/factura con RUT (sin conexión al SII) y un módulo de finanzas que estime IVA mensual (F29), PPM, impuesto a la renta, gastos, honorarios y sueldos.
 
 **Arquitectura:** fork con reemplazo directo de textos (sin capa i18n). La lógica nueva de finanzas vive en archivos nuevos (`src/rut.js`, `src/chile.js`, `src/finance.js`, `public/finanzas.js`) para no inflar más `src/services.js` (63 KB) ni `public/app.js` (97 KB). Las tablas nuevas entran como migraciones nuevas al final de `MIGRATIONS` en `src/db.js`.
 
@@ -729,7 +729,7 @@ Verificación del 2026-11-18. Pasaron 27 pruebas en Node y 27 contra Wrangler lo
   git push -u taller chile
   ```
 
-- [ ] **Paso 2:** en la rama `chile`, instala las dependencias e inicia sesión en Wrangler. Verifica que Wrangler muestre la cuenta del taller y que `openrepairpos` sea el nombre del Worker que quieres publicar.
+- [ ] **Paso 2:** en la rama `chile`, instala las dependencias e inicia sesión en Wrangler. Verifica que Wrangler muestre la cuenta del taller y que el nombre en `wrangler.jsonc` corresponda al Worker que quieres publicar.
 
   ```bash
   npm ci
@@ -742,7 +742,7 @@ Verificación del 2026-11-18. Pasaron 27 pruebas en Node y 27 contra Wrangler lo
   ```powershell
   $codigoInicial = Read-Host 'Código para configurar el taller' -MaskInput
   if ([string]::IsNullOrWhiteSpace($codigoInicial)) { throw 'Ingresa un código de configuración.' }
-  $archivoSecreto = Join-Path ([IO.Path]::GetTempPath()) ("openrepairpos-$([guid]::NewGuid()).json")
+  $archivoSecreto = Join-Path ([IO.Path]::GetTempPath()) ("fixsum-$([guid]::NewGuid()).json")
   try {
     @{ SETUP_CODE = $codigoInicial } | ConvertTo-Json -Compress | Set-Content -LiteralPath $archivoSecreto -Encoding utf8NoBOM
     npm run deploy -- --secrets-file $archivoSecreto
@@ -764,7 +764,7 @@ Verificación del 2026-11-18. Pasaron 27 pruebas en Node y 27 contra Wrangler lo
 Copia y pega, cambiando `N`:
 
 ```
-Trabajas en el repo OpenRepairPOS (rama `chile`). Lee AGENTS.md y docs/PLAN-CHILE.md completos.
+Trabajas en el repo Fixsum (rama `chile`). Lee AGENTS.md y docs/PLAN-CHILE.md completos.
 Ejecuta SOLO la Fase N del plan, tarea por tarea y en orden, siguiendo cada paso tal como está escrito
 (test que falla → implementación → test que pasa → commit). Usa `codegraph explore "<símbolos>"` antes
 de leer archivos grandes. Marca los checkboxes de la fase en docs/PLAN-CHILE.md a medida que avances.

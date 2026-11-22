@@ -1,0 +1,15 @@
+:root {
+  --violet-ink: #22193b;
+  --violet: #5234bb;
+  --lavender: #dcd1ff;
+  --mist: #f6f2fe;
+  --violet-muted: #574d69;
+  --violet-line: #ded5ef;
+  --violet-dark: #18112b;
+  --violet-deep: #251a41;
+  --violet-glow: #413078;
+  --violet-on-dark: #c9b8ff;
+  --violet-muted-on-dark: #d4c9e9;
+  --heading-font: "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
+  --body-font: "Segoe UI", system-ui, sans-serif;
+}

@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="es-CL">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Compara las opciones de Fixsum para organizar órdenes de trabajo, ventas, repuestos y finanzas en tu servicio técnico.">
+  <title>Planes para talleres · Fixsum</title>
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/brand.css">
+  <link rel="stylesheet" href="/planes.css">
+  <script src="/planes.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#contenido">Saltar al contenido</a>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="wordmark" href="/planes"><img src="/logo.svg" width="36" height="36" alt="">Fixsum</a>
+      <nav aria-label="Navegación principal"><a href="#planes">Planes</a><a href="#funciones">Funciones</a><a href="#preguntas">Preguntas</a></nav>
+      <a class="button quiet header-contact" href="/contacto">Contacto <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+  <main id="contenido">
+    <section class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <p class="eyebrow"><span></span> Software para servicios técnicos</p>
+          <h1>Tu taller,<br><em>bajo control.</em></h1>
+          <p>Recibe equipos, sigue cada reparación y controla ventas y repuestos desde un solo lugar. Elige cómo quieres empezar con Fixsum.</p>
+          <div class="actions">
+            <a class="button primary" href="#planes">Ver planes <span aria-hidden="true">↓</span></a>
+            <form id="taller-demo" data-demo-only hidden action="/demo/entrar" method="post"><button class="button quiet">Probar el taller demo</button></form>
+          </div>
+        </div>
+        <figure class="hero-preview">
+          <div class="preview-window">
+            <div class="preview-bar"><span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>Panel del taller</span></div>
+            <img src="/fixsum-panel.webp" width="1440" height="900" fetchpriority="high" alt="Panel de Fixsum con órdenes abiertas, ventas del día, próximas citas y alertas de stock.">
+          </div>
+          <figcaption>Vista de Fixsum con datos de ejemplo.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="section pricing container" id="planes" aria-labelledby="plans-title">
+      <div class="section-intro">
+        <h2 id="plans-title">Planes mensuales para tu taller</h2>
+        <p>Todos incluyen apoyo para usar Fixsum en tu propia instancia. Elige cuánto acompañamiento necesita tu equipo.</p>
+      </div>
+      <div class="plan-grid">
+        <article class="plan" data-plan="esencial">
+          <h3>Esencial</h3>
+          <p class="plan-description">Para técnicos independientes que quieren ordenar la recepción y la entrega.</p>
+          <p class="price">$14.990 <span>CLP al mes</span></p>
+          <a class="button quiet" href="/contacto?plan=esencial">Elegir Esencial <span aria-hidden="true">↗</span></a>
+          <ul><li>Configuración inicial de órdenes y seguimiento</li><li>Guía para usar el punto de venta</li><li>Soporte por correo para la operación diaria</li></ul>
+        </article>
+        <article class="plan featured" data-plan="profesional">
+          <h3>Profesional</h3>
+          <p class="plan-description">Para talleres con stock de repuestos y personal que comparte la operación.</p>
+          <p class="price">$29.990 <span>CLP al mes</span></p>
+          <a class="button primary" href="/contacto?plan=profesional">Elegir Profesional <span aria-hidden="true">↗</span></a>
+          <ul><li>Todo lo que incluye Esencial</li><li>Configuración de inventario, compras y permisos</li><li>Una revisión mensual de caja y stock de hasta 30 min</li></ul>
+        </article>
+        <article class="plan" data-plan="equipo">
+          <h3>Equipo</h3>
+          <p class="plan-description">Para equipos que quieren capacitar al personal e integrar Fixsum con sus herramientas.</p>
+          <p class="price">$49.990 <span>CLP al mes</span></p>
+          <a class="button quiet" href="/contacto?plan=equipo">Elegir Equipo <span aria-hidden="true">↗</span></a>
+          <ul><li>Configuración de taller y capacitación inicial</li><li>Ayuda para conectar y configurar REST o MCP</li><li>Una sesión mensual de operación de hasta 60 min</li></ul>
+        </article>
+      </div>
+    </section>
+
+    <section class="section features" id="funciones" aria-labelledby="features-title">
+      <div class="container">
+        <div class="section-intro"><h2 id="features-title">Lo que puedes hacer con Fixsum</h2><p>Las funciones principales para llevar el día a día de un servicio técnico.</p></div>
+        <div class="feature-grid">
+          <article><span class="feature-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="16" rx="2"/><path d="M9 5V3h6v2M9 10h6m-6 5h6"/></svg></span><h3>Órdenes de trabajo</h3><p>Registra el equipo, la falla, el diagnóstico y el presupuesto. Asigna un técnico y actualiza cada etapa.</p></article>
+          <article><span class="feature-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M10 11.5l1.5 1.5 2.5-3m-2 8h.01"/></svg></span><h3>Seguimiento al cliente</h3><p>Comparte un enlace privado para que el cliente revise el estado y las novedades públicas de su reparación.</p></article>
+          <article><span class="feature-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M7 15h4"/></svg></span><h3>Ventas y abonos</h3><p>Cobra en el punto de venta, registra abonos y pagos parciales y emite comprobantes internos.</p></article>
+          <article><span class="feature-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m3 7 9-4 9 4v10l-9 4-9-4Zm0 0 9 4 9-4m-9 4v10M7.5 5l9 4"/></svg></span><h3>Inventario y compras</h3><p>Controla repuestos y productos, revisa movimientos de stock y registra recepciones de compra.</p></article>
+          <article><span class="feature-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 4v16h16M8 15v2m4-6v6m4-10v10"/></svg></span><h3>Reportes y gastos</h3><p>Revisa cobros, devoluciones y costos. Exporta reportes y registra gastos y honorarios del taller.</p></article>
+          <article><span class="feature-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="8" cy="13" r="4"/><path d="m11 10 7-7 3 3-2 2-1-1-2 2 1 1-2 2"/></svg></span><h3>Accesos e integraciones</h3><p>Define roles para tu equipo y permisos de lectura y escritura para integraciones REST y MCP.</p></article>
+        </div>
+        <div class="showcase">
+          <div class="showcase-copy">
+            <h3>Tu cliente también puede seguir la reparación</h3>
+            <p>Comparte el enlace de la orden por el canal que uses con tu cliente. Ahí podrá revisar el avance, la fecha estimada y el presupuesto.</p>
+            <a class="text-link" href="/demo/orden" data-demo-only hidden>Ver una orden de ejemplo <span aria-hidden="true">↗</span></a>
+          </div>
+          <figure class="phone-stage">
+            <div class="phone-model">
+              <div class="phone-side" aria-hidden="true"><i></i><i></i></div>
+              <div class="phone-face">
+                <img src="/fixsum-seguimiento.webp" width="390" height="844" loading="lazy" alt="Pantalla real de seguimiento de Fixsum con una reparación en curso.">
+                <span class="phone-island" aria-hidden="true"></span>
+              </div>
+            </div>
+          </figure>
+        </div>
+      </div>
+    </section>
+    <section class="section faq container" id="preguntas" aria-labelledby="faq-title">
+      <div class="section-intro"><h2 id="faq-title">Preguntas frecuentes</h2></div>
+      <div class="faq-list">
+        <details><summary>¿Dónde quedan los datos de mi taller?</summary><p>Cada taller opera su propia instancia. En Node.js, la base SQLite queda en tu servidor. En Cloudflare, queda en el almacenamiento de tu proyecto.</p></details>
+        <details><summary>¿Qué cubre la mensualidad?</summary><p>El apoyo y las sesiones indicadas para el plan, en una instancia de tu taller. El alojamiento y los servicios externos que contrates se pagan por separado. Puedes instalar el software por tu cuenta bajo la licencia MIT.</p></details>
+        <details><summary>¿Fixsum emite boletas o facturas electrónicas ante el SII?</summary><p>Fixsum genera comprobantes internos. Los documentos tributarios electrónicos se emiten mediante tu sistema de emisión o el SII.</p></details>
+        <details><summary>¿Cómo consulto por un plan?</summary><p>Elige un plan y cuéntanos cómo funciona tu taller. El formulario prepara un mensaje para que revises tu consulta antes de enviarla.</p></details>
+      </div>
+    </section>
+    <section class="container outro" aria-labelledby="outro-title">
+      <div><h2 id="outro-title">Conversemos sobre tu taller</h2><p>Cuéntanos cómo trabajas y qué necesitas resolver primero.</p></div>
+      <a class="button primary" href="/contacto">Ir al formulario <span aria-hidden="true">↗</span></a>
+    </section>
+  </main>
+  <footer class="container site-footer">
+    <a class="wordmark" href="/planes"><img src="/logo.svg" width="30" height="30" alt="">Fixsum</a>
+    <p>Software de código abierto para talleres.</p>
+    <a href="/servicio-tecnico" data-demo-only hidden>Ver la vitrina de un taller</a>
+  </footer>
+</body>
+</html>

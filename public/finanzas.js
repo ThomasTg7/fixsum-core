@@ -455,10 +455,11 @@ function pageTaxSettings(el) {
 
 const impuestosUrl = (period, year) => '#/impuestos?' + new URLSearchParams({ period, year: String(year).padStart(4, '0') });
 const taxMonthLabel = new Intl.DateTimeFormat('es-CL', { month: 'long', timeZone: 'UTC' });
+const taxValue = (amount) => amount == null ? 'Pendiente' : money(amount);
 
 function taxAmounts(rows) {
   return `<table class="totals"><tbody>${rows.map(([label, amount, emphasis]) => `
-    <tr ${emphasis ? 'class="grand"' : ''}><th scope="row">${esc(label)}</th><td class="right">${amount == null ? 'Pendiente' : money(amount)}</td></tr>`).join('')}</tbody></table>`;
+    <tr ${emphasis ? 'class="grand"' : ''}><th scope="row">${esc(label)}</th><td class="right">${taxValue(amount)}</td></tr>`).join('')}</tbody></table>`;
 }
 
 async function pageImpuestos(el) {
@@ -476,27 +477,23 @@ async function pageImpuestos(el) {
   const f29 = [
     ['IVA débito total', month.iva_debito],
     ['IVA crédito', month.iva_credito],
+    ['IVA de compras sin crédito (informativo)', month.iva_sin_credito],
     ['Remanente anterior', month.remanente_anterior],
     ['Reajuste del remanente', month.reajuste_remanente],
     ['IVA a pagar', month.iva_a_pagar],
     ['Remanente siguiente', month.remanente_siguiente],
-    ['PPM calculado', month.ppm], ['PPM efectivamente registrado', month.ppm_pagado],
-    ['Retención de honorarios', month.retencion_honorarios],
-    ['Impuesto único', month.impuesto_unico],
-    ['Total estimado', month.total_f29, true],
+    ['Pago Provisional Mensual (PPM) estimado', month.ppm],
+    ['Pago Provisional Mensual (PPM) registrado', month.ppm_pagado],
+    ['Retención de boletas de honorarios', month.retencion_honorarios],
+    ['Impuesto Único de Segunda Categoría retenido', month.impuesto_unico],
   ];
-  const { resultado } = month;
-  const result = [
-    ['Ingresos netos', resultado.ingresos_netos], ['Costo de ventas deducible', resultado.costo_ventas], ['Costo no deducible (informativo)', resultado.costo_no_deducible],
-    ['Gastos deducibles', resultado.gastos], ['Sueldos', resultado.sueldos], ['Honorarios', resultado.honorarios],
-    ['Utilidad', resultado.utilidad, true],
-  ];
+  const transparent = annual.regime === '14D8';
   const income = [
-    ['Ingresos netos', annual.ingresos_netos], ['Costo de ventas deducible', annual.costo_ventas], ['Costo no deducible (informativo)', annual.costo_no_deducible],
-    ['Gastos deducibles', annual.gastos], ['Sueldos', annual.sueldos], ['Honorarios', annual.honorarios],
-    ['Renta líquida estimada', annual.renta_liquida_estimada, true],
-    ['IDPC simulado', annual.idpc], ['PPM calculado', annual.ppm_acumulado], ['PPM pagado registrado', annual.ppm_pagado],
-    ['Saldo simulado con datos del taller', annual.saldo_estimado, true],
+    ['Base de renta anual estimada', annual.renta_liquida_estimada],
+    ...(!transparent ? [['Impuesto de Primera Categoría (IDPC) estimado', annual.idpc]] : []),
+    ['Pagos Provisionales Mensuales (PPM) estimados del año', annual.ppm_acumulado],
+    ['Pagos Provisionales Mensuales (PPM) pagados y registrados', annual.ppm_pagado],
+    ...(annual.regime === '14D3' ? [['Saldo de renta anual estimado', annual.saldo_estimado, true]] : []),
   ];
 
   el.innerHTML = pageTop('Impuestos') + `<div class="grid">
@@ -505,15 +502,12 @@ async function pageImpuestos(el) {
     <section class="card"><h2>Conciliación tributaria</h2><ul>${month.pendientes.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>
       <p>${month.ventas_sin_conciliar} ventas internas y ${month.compras_sin_conciliar} gastos con crédito pendiente de respaldar.</p>
       <button class="btn" id="open-ledger">Ver documentos y movimientos</button></section>
-    <div class="grid g2"><section class="card"><h2>Caja registrada</h2>${taxAmounts([['Cobros', month.caja.received], ['Pagos y devoluciones', month.caja.paid], ['Saldo', month.caja.balance]])}</section>
-    <section class="card"><h2>Base de renta simulada</h2>${taxAmounts([['Ingresos percibidos', month.renta.percibidos], ['Egresos pagados', month.renta.pagados], ['Ajustes respaldados', month.renta.ajuste], ['Base', month.renta.base]])}</section></div>
-    <section class="card"><h2>Compras del mes por respaldo</h2>${taxAmounts(purchaseSummaryRows(month.compras))}</section>
-    ${month.anuladas > 0 ? '<div class="card" role="status">Si anulaste una factura ya emitida en el SII, debes emitir una nota de crédito electrónica de anulación.</div>' : ''}
+    ${month.anuladas > 0 ? '<div class="card" role="status">Si anulaste una venta con documento tributario electrónico, revisa su nota de crédito en el SII.</div>' : ''}
     <div class="grid g2">
-      <section class="card" id="f29-estimado"><h2>IVA y F29 con datos del taller</h2>${taxAmounts(f29)}
-        <p class="small muted">El plazo general es el día 12 del mes siguiente. Puede extenderse al día 20 si declaras y pagas por internet y cumples los requisitos del SII. Para declaraciones sin pago por internet, el plazo llega al día 28. Consulta el calendario del SII para el período.</p>
+      <section class="card" id="f29-estimado"><h2>Impuestos mensuales (F29)</h2>${taxAmounts(f29)}
+        <p class="small muted">Consulta el total del Formulario 29 en el SII.</p>
       </section>
-      <section class="card" id="resultado-mes"><h2>Resultado comercial del mes</h2>${taxAmounts(result)}</section>
+      <section class="card"><h2>Base de renta del mes</h2>${taxAmounts([['Ingresos percibidos', month.renta.percibidos], ['Egresos pagados', month.renta.pagados], ['Ajustes respaldados', month.renta.ajuste], ['Base estimada', month.renta.base]])}</section>
     </div>
     <section class="card" id="renta-anual">
       <div class="row" style="justify-content:space-between"><h2>Renta anual estimada</h2><button class="btn" id="export-impuestos">Exportar CSV</button></div>
@@ -521,17 +515,17 @@ async function pageImpuestos(el) {
         <input id="tax-year" type="number" min="1" max="9999" step="1" value="${esc(annual.year)}" required><button class="btn">Ver año</button>
       </form>
       <div class="table-wrap"><table style="margin-top:10px">
-        <thead><tr><th>Mes</th><th class="right">Ventas netas</th><th class="right">IVA crédito</th><th class="right">IVA a pagar</th>
-          <th class="right">PPM</th><th class="right">Retención de honorarios</th><th class="right">Impuesto único</th>
-          <th class="right">Total F29</th><th class="right">Utilidad</th></tr></thead>
+        <thead><tr><th>Mes</th><th class="right">IVA crédito</th><th class="right">IVA a pagar</th>
+          <th class="right">PPM estimado</th><th class="right">PPM registrado</th><th class="right">Retención de honorarios</th><th class="right">Impuesto Único de Segunda Categoría</th></tr></thead>
         <tbody>${annual.meses.map((m) => `<tr><th scope="row"><a href="${esc(impuestosUrl(m.period, annual.year))}" ${m.period === month.period ? 'aria-current="true"' : ''}>
           ${esc(taxMonthLabel.format(new Date(m.period + '-01T00:00:00Z')))}</a></th>
-          <td class="right">${money(m.resultado.ingresos_netos)}</td><td class="right">${money(m.iva_credito)}</td><td class="right">${m.iva_a_pagar == null ? 'Pendiente' : money(m.iva_a_pagar)}</td>
-          <td class="right">${m.ppm == null ? 'Pendiente' : money(m.ppm)}</td><td class="right">${money(m.retencion_honorarios)}</td><td class="right">${money(m.impuesto_unico)}</td>
-          <td class="right">Pendiente</td><td class="right">${money(m.resultado.utilidad)}</td></tr>`).join('')}</tbody>
+          <td class="right">${taxValue(m.iva_credito)}</td><td class="right">${taxValue(m.iva_a_pagar)}</td>
+          <td class="right">${taxValue(m.ppm)}</td><td class="right">${taxValue(m.ppm_pagado)}</td>
+          <td class="right">${taxValue(m.retencion_honorarios)}</td><td class="right">${taxValue(m.impuesto_unico)}</td></tr>`).join('')}</tbody>
       </table></div>
-      <div class="hr"></div><h3>${esc(TAX_REGIMES[annual.regime])}</h3>${taxAmounts(income)}
-      <p class="small muted">${esc(annual.nota_regimen)}</p>
+      <div class="hr"></div><h3>${esc(TAX_REGIMES[annual.regime] || 'Régimen tributario por confirmar')}</h3>${taxAmounts(income)}
+      <p class="small muted">Los PPM son anticipos del impuesto a la renta. El monto pagado muestra lo que registraste en Fixsum. Cuando falten antecedentes, la estimación aparecerá como pendiente.</p>
+      ${transparent ? `<p class="small muted">${esc(annual.nota_regimen)}</p>` : ''}
     </section>
   </div>`;
   $('#tax-month', el).onchange = (e) => {
@@ -548,6 +542,7 @@ async function pageImpuestos(el) {
 function exportTaxYear(annual) {
   const fields = [
     ['ventas_netas', (m) => m.resultado.ingresos_netos], ['iva_débito', (m) => m.iva_debito], ['iva_crédito', (m) => m.iva_credito],
+    ['iva_compras_sin_crédito', (m) => m.iva_sin_credito],
     ['compras_con_iva_crédito', (m) => m.compras.with_credit], ['compras_documentadas_sin_crédito', (m) => m.compras.without_credit],
     ['compras_sin_respaldo', (m) => m.compras.undocumented], ['costo_no_deducible', (m) => m.resultado.costo_no_deducible],
     ['iva_a_pagar', (m) => m.iva_a_pagar], ['ppm', (m) => m.ppm],
@@ -571,8 +566,9 @@ async function taxLedgerModal(period, reload) {
     ${financeField('Fecha', inp('date', financeInitialDate(period), 'type="date" required'))}${financeField('Monto', inp('amount', '', 'type="number" step="1" required'))}
     ${financeField('Mes del F29 (solo PPM pagado)', inp('tax_period', '', 'type="month"'))}
     ${financeField('ID del gasto (pago a proveedor)', inp('expense_id', '', 'type="number" min="1"'))}${financeField('ID de la venta (devolución)', inp('invoice_id', '', 'type="number" min="1"'))}
+    <div id="refund-method" hidden>${financeField('Medio de devolución', sel('payment_method', [['', 'Selecciona un medio'], ...PAY_METHODS, ['unknown', 'Sin medio registrado']]))}</div>
     ${financeField('Referencia del respaldo', inp('reference', '', 'required'))}<button class="btn primary">Registrar movimiento</button></form>
-    <ul>${movements.map((m) => `<li>#${m.id} · ${esc(m.date)} · ${esc(m.kind.replaceAll('_', ' '))} · ${money(m.amount)}</li>`).join('')}</ul>
+    <ul>${movements.map((m) => `<li>#${m.id} · ${esc(m.date)} · ${esc(m.kind.replaceAll('_', ' '))} · ${money(m.amount)}${m.kind === 'devolucion_venta' ? ` · ${m.payment_method ? esc(label('pay', m.payment_method)) : 'Sin medio registrado'} · <a href="#/invoices/${esc(m.invoice_id)}">Ver venta</a>` : ''}</li>`).join('')}</ul>
     <h3>Documentos externos</h3><form id="fiscal-document" class="grid g2">
     ${financeField('Operación', sel('direction', [['venta', 'Venta'], ['compra', 'Compra']]))}
     ${financeField('Documento', sel('type', [['boleta', 'Boleta'], ['factura', 'Factura'], ['boleta_exenta', 'Boleta exenta'], ['factura_exenta', 'Factura exenta'], ['nota_credito', 'Nota de crédito'], ['nota_debito', 'Nota de débito']]))}
@@ -585,7 +581,21 @@ async function taxLedgerModal(period, reload) {
     <h3>Revisiones guardadas</h3><form id="close-fiscal">${financeField('Respaldo de la revisión', inp('source', '', 'required'))}<button class="btn">Guardar revisión de este mes</button></form>
     ${closings.map((c) => `<details><summary>#${c.id} · ${dt(c.closed_at)} · ${esc(c.source)}</summary>${taxAmounts([['Resultado comercial', c.summary.utilidad_comercial], ['Cobros', c.summary.cobros], ['Pagos', c.summary.pagos], ['Base de renta', c.summary.base_renta], ['IVA débito', c.summary.iva_debito], ['IVA crédito', c.summary.iva_credito], ['PPM pagado', c.summary.ppm_pagado]])}</details>`).join('')}`, { wide: true });
   const refresh = async () => { await reload(); await taxLedgerModal(period, reload); };
-  $('#fiscal-movement', panel).onsubmit = act(async (e) => { await POST('/tax/movements', form(e.target)); await refresh(); });
+  const movement = $('#fiscal-movement', panel);
+  const refundMethod = movement.elements.payment_method;
+  const toggleRefund = () => {
+    const refund = movement.elements.kind.value === 'devolucion_venta';
+    $('#refund-method', panel).hidden = refundMethod.disabled = !refund;
+    refundMethod.required = refund;
+  };
+  movement.elements.kind.onchange = toggleRefund;
+  toggleRefund();
+  movement.onsubmit = act(async (e) => {
+    const data = form(e.target);
+    if (refundMethod.disabled || data.payment_method === 'unknown') delete data.payment_method;
+    await POST('/tax/movements', data);
+    await refresh();
+  });
   $('#fiscal-document', panel).onsubmit = act(async (e) => { await POST('/tax/documents', form(e.target)); await refresh(); });
   $('#close-fiscal', panel).onsubmit = act(async (e) => { await POST(`/tax/ledger/${period}`, form(e.target)); await refresh(); });
   $$('[data-reconcile]', panel).forEach((button) => button.onclick = act(async () => {

@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="es-CL">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Consulta por un plan de Fixsum para tu servicio técnico.">
+  <title>Contacto por planes · Fixsum</title>
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/brand.css">
+  <link rel="stylesheet" href="/planes.css">
+  <script src="/planes.js" defer></script>
+</head>
+<body class="contact-page">
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="wordmark" href="/planes"><img src="/logo.svg" width="36" height="36" alt="">Fixsum</a>
+      <a class="button quiet" href="/planes#planes"><span aria-hidden="true">←</span> Volver a los planes</a>
+    </div>
+  </header>
+  <main class="container contact-layout">
+    <div class="contact-intro">
+      <h1>Hablemos de<br>tu taller.</h1>
+      <p>Cuéntanos cómo trabajan hoy y qué apoyo necesitas para empezar con Fixsum.</p>
+      <div class="selection">
+        <p>Plan de interés</p>
+        <strong id="contact-plan-name">Por definir</strong>
+        <span id="contact-plan-description">Puedes elegir una opción en el formulario.</span>
+        <strong id="plan-total" hidden></strong>
+      </div>
+    </div>
+    <form class="contact-card" id="contact-form" method="post" action="/contacto">
+      <h2>Consulta por un plan</h2>
+      <div class="contact-fields">
+        <label>Tu nombre<input name="name" autocomplete="name" required maxlength="100"></label>
+        <label>Nombre del taller<input name="workshop" autocomplete="organization" required maxlength="120"></label>
+        <label>Correo electrónico<input name="email" type="email" autocomplete="email" required maxlength="160"></label>
+        <label>Teléfono (opcional)<input name="phone" type="tel" autocomplete="tel" maxlength="30"></label>
+      </div>
+      <label>Plan de interés
+        <select name="plan">
+          <option value="">Aún no sé qué plan elegir</option>
+          <option value="esencial" data-price="14990">Esencial</option>
+          <option value="profesional" data-price="29990">Profesional</option>
+          <option value="equipo" data-price="49990">Equipo</option>
+        </select>
+      </label>
+      <label>¿En qué te podemos ayudar?<textarea name="message" rows="4" required maxlength="700" placeholder="Cuéntanos, por ejemplo, si necesitas ayuda para instalar Fixsum o para organizar el inventario."></textarea></label>
+      <p class="form-note">Puedes revisar la consulta antes de enviarla. Tus datos se mantienen en esta página hasta que decidas compartirlos.</p>
+      <button class="button primary" id="prepare-contact" type="submit" disabled>Preparar consulta <span aria-hidden="true">↗</span></button>
+      <noscript><p>Activa JavaScript para preparar la consulta.</p></noscript>
+      <section class="contact-draft" id="contact-draft" aria-labelledby="draft-title" hidden>
+        <h3 id="draft-title" tabindex="-1">Revisa tu consulta</h3>
+        <p id="contact-status" role="status"></p>
+        <label>Mensaje preparado<textarea id="draft-message" rows="8" readonly></textarea></label>
+        <div class="actions">
+          <a class="button primary" id="draft-email" hidden>Abrir correo <span aria-hidden="true">↗</span></a>
+          <button class="button quiet" id="draft-copy" type="button">Copiar mensaje</button>
+        </div>
+      </section>
+    </form>
+  </main>
+  <footer class="container site-footer"><a class="wordmark" href="/planes"><img src="/logo.svg" width="30" height="30" alt="">Fixsum</a><p>Software de código abierto para talleres.</p></footer>
+</body>
+</html>

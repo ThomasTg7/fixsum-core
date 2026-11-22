@@ -40,7 +40,7 @@ function render(t) {
     <section class="track-intro track-enter">
       <div>
         <p class="track-kicker">${esc(t.store.name)} · ${esc(t.number)}</p>
-        <h1>${name ? 'Hola, ' + esc(name) + '.' : 'Sigue tu reparación'}</h1>
+        <h1>${name ? 'Hola, ' + esc(name) + '.' : 'Tu reparación'}</h1>
         <p class="track-device">${esc(t.device || 'Equipo en el taller')}</p>
       </div>
       <div class="track-hero-icon" aria-hidden="true">${icons.phone}</div>

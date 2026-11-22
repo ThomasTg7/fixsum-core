@@ -374,7 +374,7 @@ function finishTaxMonth(m, vat, settings) {
   const config = fiscal.incomeParameters(period);
   const received = ledger.receivedNet(from, to, settings.timezone);
   const suppliers = ledger.paidDeductible(from, to);
-  const cash = ledger.cash(from, to, settings.timezone);
+  const cash = ledger.cash(from, to, settings.timezone, { detail: true });
   const movements = ledger.list(period).movements;
   const total = (kind) => money(movements.filter((row) => row.kind === kind).reduce((sum, row) => sum + row.amount, 0));
   const out = suppliers.amount + total('pago_honorario') + total('pago_sueldo');
@@ -413,11 +413,21 @@ function ivaByPeriod(periods, settings) {
   const last = periods.at(-1);
   const firstDocument = get('SELECT substr(MIN(date),1,7) AS period FROM fiscal_documents').period;
   const first = [periods[0], settings.tax_start_period, firstDocument].filter(Boolean).sort()[0];
-  const rows = all(`SELECT substr(date,1,7) AS period,
-    SUM(CASE WHEN direction='venta' AND reconciled=1 THEN IIF(type='nota_credito',-iva,iva) ELSE 0 END) AS debit,
-    SUM(CASE WHEN direction='compra' AND reconciled=1 THEN IIF(type='nota_credito',-iva,iva) ELSE 0 END) AS credit,
-    SUM(1-reconciled) AS pending
-    FROM fiscal_documents WHERE date <= ? GROUP BY period`, last + '-31');
+  // An adjustment can omit its expense ID and still inherits it from the original purchase.
+  const rows = all(`WITH documents AS (
+    SELECT substr(d.date,1,7) AS period, d.direction, d.reconciled,
+      IIF(d.type='nota_credito',-d.iva,d.iva) AS signed_iva, COALESCE(e.iva_credit,1) AS eligible
+    FROM fiscal_documents d
+    LEFT JOIN fiscal_documents original ON original.id=d.reference_id
+    LEFT JOIN expenses e ON e.id=COALESCE(d.expense_id,original.expense_id)
+    WHERE d.date <= ?
+  )
+    SELECT period,
+      SUM(CASE WHEN direction='venta' AND reconciled=1 THEN signed_iva ELSE 0 END) AS debit,
+      SUM(CASE WHEN direction='compra' AND reconciled=1 AND eligible=1 THEN signed_iva ELSE 0 END) AS credit,
+      SUM(CASE WHEN direction='compra' AND reconciled=1 AND eligible=0 THEN signed_iva ELSE 0 END) AS excluded_credit,
+      SUM(1-reconciled) AS pending
+    FROM documents GROUP BY period`, last + '-31');
   const docs = new Map(rows.map((row) => [row.period, row]));
   const adjustments = new Map(all("SELECT kind,reference,amount FROM fiscal_movements WHERE kind IN ('utm','iva_remanente')")
     .map((row) => [row.kind + row.reference, row.amount]));
@@ -425,7 +435,7 @@ function ivaByPeriod(periods, settings) {
   let carry = 0;
   for (let period = first; period <= last; period = following(period)) {
     if (period === settings.tax_start_period || (!settings.tax_start_period && period === first)) carry = money(settings.iva_remanente_inicial);
-    const { debit = 0, credit = 0, pending = 0 } = docs.get(period) || {};
+    const { debit = 0, credit = 0, excluded_credit = 0, pending = 0 } = docs.get(period) || {};
     const confirmed = adjustments.get('iva_remanente' + period);
     const previousUtm = adjustments.get('utm' + period);
     const nextUtm = adjustments.get('utm' + following(period));
@@ -434,7 +444,7 @@ function ivaByPeriod(periods, settings) {
     else if (carry && previousUtm && nextUtm) carry = money(carry * nextUtm / previousUtm);
     else if (carry) carry = null;
     const balance = carry == null ? null : debit - credit - carry;
-    if (period >= periods[0]) values.set(period, { iva_debito: debit, iva_credito: credit,
+    if (period >= periods[0]) values.set(period, { iva_debito: debit, iva_credito: credit, iva_sin_credito: excluded_credit,
       remanente_nominal: nominal, remanente_anterior: carry, reajuste_remanente: carry == null || nominal == null ? null : carry - nominal,
       iva_a_pagar: balance == null ? null : Math.max(0, balance),
       remanente_siguiente: balance == null ? null : Math.max(0, -balance), documentos_por_conciliar: pending });

@@ -33,7 +33,7 @@ const results = list(fields('id title url'));
 const salesTax = fields('count total net iva');
 const purchases = fields('count net iva with_credit without_credit undocumented');
 const taxResult = fields('ingresos_netos costo_ventas costo_no_deducible gastos sueldos honorarios utilidad');
-const monthlyTax = fields('period anuladas retencion_honorarios impuesto_unico iva_debito iva_credito remanente_anterior iva_a_pagar remanente_siguiente ppm_base ppm_rate ppm ppm_pagado total_f29 disclaimer pendientes', {
+const monthlyTax = fields('period anuladas retencion_honorarios impuesto_unico iva_debito iva_credito iva_sin_credito remanente_anterior iva_a_pagar remanente_siguiente ppm_base ppm_rate ppm ppm_pagado total_f29 disclaimer pendientes', {
   ventas: fields('exento', { boletas: salesTax, facturas: salesTax }),
   compras: purchases,
   resultado: taxResult,
@@ -47,7 +47,7 @@ const report = fields('from to currency timezone deposits_held tickets_created t
   sales: fields('invoices revenue net_revenue tax outstanding cogs gross_profit'),
   cash: fields('received paid balance'),
   daily: list(fields('day revenue invoices')),
-  payments_by_method: list(fields('method amount')),
+  payments_by_method: list(fields('method amount refunded net')),
   purchases,
   tickets_by_status: list(fields('status n')),
   top_repairs: list(fields('device n')),
