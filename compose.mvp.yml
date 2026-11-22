@@ -1,0 +1,12 @@
+services:
+  demo:
+    build: .
+    command: ["node", "--no-warnings", "server.js", "--demo"]
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "3000"
+      TRUST_PROXY: "${FIXSUM_DEMO_TRUST_PROXY:-0}"
+      FIXSUM_CONTACT_EMAIL: "${FIXSUM_CONTACT_EMAIL:-}"
+    ports:
+      - "127.0.0.1:${FIXSUM_DEMO_PORT:-3100}:3000"
+    restart: unless-stopped

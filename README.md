@@ -9,7 +9,26 @@ Fixsum es software libre para servicios técnicos. Permite recepcionar equipos, 
 
 Las boletas y facturas impresas son comprobantes internos. **Fixsum no se conecta al SII.** Los folios se anotan manualmente y las estimaciones tributarias son referenciales.
 
-## Ejecutar en local
+## Probar el MVP
+
+Con Node.js 22.5 o superior, ejecuta:
+
+```bash
+npm ci
+npm run demo
+```
+
+Abre [http://127.0.0.1:3100](http://127.0.0.1:3100). Desde la portada puedes comparar los planes, probar el taller con datos ficticios y preparar una consulta de contacto.
+
+Para alojar la demo con Docker, ejecuta:
+
+```bash
+docker compose -f compose.mvp.yml up --build -d
+```
+
+El servicio escucha en el puerto 3100 de la máquina y mantiene los datos de prueba en memoria. Para compartirlo, configura un dominio HTTPS en un proxy inverso hacia ese puerto. Activa `FIXSUM_DEMO_TRUST_PROXY=1` cuando el proxy sea el único punto de entrada y configure los encabezados reenviados. Define `FIXSUM_CONTACT_EMAIL` para que el formulario pueda abrir el correo del visitante con la consulta preparada.
+
+## Instalar el sistema de taller
 
 Necesitas Node.js 22.5 o superior y npm. Ejecuta estos comandos desde la carpeta del repositorio.
 
