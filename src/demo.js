@@ -67,7 +67,7 @@ function createDemoHandler(handle, storage = null) {
     const entering = path === '/demo/entrar';
     const tracking = path === '/demo/orden';
     if (path === '/mcp' || path.startsWith('/mcp/')) return new Response(null, { status: 404 });
-    if (path === '/cotizar' || path === '/cotizar/') return Response.redirect(new URL('/servicio-tecnico#cotizar', url));
+    if (path === '/cotizar' || path === '/cotizar/') return Response.redirect(new URL('/#cotizar', url));
     if (entering && request.method !== 'POST') return new Response(null, { status: 405, headers: { Allow: 'POST' } });
     if (tracking && request.method !== 'GET') return new Response(null, { status: 405, headers: { Allow: 'GET' } });
     if (entering && !sameOrigin(request, url)) return new Response(null, { status: 403 });

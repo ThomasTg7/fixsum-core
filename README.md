@@ -18,7 +18,7 @@ npm ci
 npm run demo
 ```
 
-Abre [http://127.0.0.1:3100](http://127.0.0.1:3100). Desde la portada puedes comparar los planes, probar el taller con datos ficticios y preparar una consulta de contacto.
+Abre [http://127.0.0.1:3100](http://127.0.0.1:3100). La portada muestra la vitrina de un taller de ejemplo, con su cotizador. Desde ahí puedes probar el taller con datos ficticios. Los planes y el formulario de contacto están en `/planes`.
 
 Para alojar la demo con Docker, ejecuta:
 
@@ -49,7 +49,7 @@ En Node.js la base de datos SQLite queda en `./data/fixsum.db` en instalaciones 
 
 ## Planes, contacto y taller demo
 
-Ejecuta `npm run demo` y abre [http://127.0.0.1:3100](http://127.0.0.1:3100). La portada muestra los planes de Fixsum, el formulario de contacto y el acceso al taller de prueba. En `/servicio-tecnico` puedes probar el cotizador de reparaciones. El taller usa datos ficticios en memoria y cada navegador tiene su propia sesión de 30 minutos.
+Ejecuta `npm run demo` y abre [http://127.0.0.1:3100](http://127.0.0.1:3100). La portada muestra la vitrina de un taller de ejemplo, con el cotizador de reparaciones y el acceso al taller de prueba. Los planes de Fixsum y el formulario de contacto están en `/planes`. El taller usa datos ficticios en memoria y cada navegador tiene su propia sesión de 30 minutos.
 
 En una instalación regular, la portada comercial está en `/planes` y el acceso habitual del taller queda en `/`. Configura `FIXSUM_CONTACT_EMAIL` en el entorno de Node.js, en el `.env` de Docker o como variable de entorno del Worker. El formulario de `/contacto` prepara un borrador y permite abrirlo en la aplicación de correo del visitante. Si falta el correo de destino, permite revisar y copiar el mensaje. Fixsum no guarda el contenido del formulario.
 

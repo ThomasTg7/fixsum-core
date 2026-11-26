@@ -6,10 +6,6 @@ const marketingConfig = fetch('/planes/config', { signal: AbortSignal.timeout(50
 
 marketingConfig.then(({ demo }) => {
   if (!demo) return;
-  if (location.pathname === '/' && ['#cotizar', '#nosotros'].includes(location.hash)) {
-    location.replace('/servicio-tecnico' + location.hash);
-    return;
-  }
   document.querySelectorAll('[data-demo-only]').forEach((control) => { control.hidden = false; });
 });
 

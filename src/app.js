@@ -34,9 +34,10 @@ async function handle(request, serveAsset, ip = '', { demo = false } = {}) {
   }
   else if (path.startsWith('/track/')) res = await serveAsset('/track.html', request);
   else if (path === '/cotizar' || path === '/cotizar/') res = await serveAsset('/quote.html', request);
-  else if (path === '/planes' || path === '/planes/' || (demo && path === '/')) res = await serveAsset('/planes.html', request);
+  else if (path === '/planes' || path === '/planes/') res = await serveAsset('/planes.html', request);
   else if (path === '/contacto' || path === '/contacto/') res = await serveAsset('/contacto.html', request);
-  else if (demo && path === '/servicio-tecnico') res = await serveAsset('/vitrina.html', request);
+  // The demo opens on the sample shop page so a link to it shows a shop what its own page would look like.
+  else if (demo && (path === '/' || path === '/servicio-tecnico')) res = await serveAsset('/vitrina.html', request);
   else if (demo && path === '/taller') res = await serveAsset('/index.html', request);
   else res = await serveAsset(path === '/' ? '/index.html' : path, request);
 
@@ -45,7 +46,7 @@ async function handle(request, serveAsset, ip = '', { demo = false } = {}) {
   if (demo && ['/', '/planes', '/planes/', '/contacto', '/contacto/', '/servicio-tecnico', '/vitrina.html'].includes(path)) {
     out.headers.append('X-Robots-Tag', 'noindex');
   }
-  if (demo && (path === '/servicio-tecnico' || path === '/vitrina.html')) {
+  if (demo && (path === '/' || path === '/servicio-tecnico' || path === '/vitrina.html')) {
     out.headers.set('Content-Security-Policy', SECURITY_HEADERS['Content-Security-Policy'] + '; frame-src https://www.google.com');
   }
   if (path.startsWith('/api/') || path.startsWith('/mcp')) out.headers.set('Cache-Control', 'no-store');

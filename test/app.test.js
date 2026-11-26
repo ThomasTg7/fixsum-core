@@ -1886,7 +1886,14 @@ test('demo: portada de planes, vitrina y orden aislada por navegador', () => {
     (async () => {
       const first = browser();
       const second = browser();
-      const landing = await first('/');
+      const home = await first('/');
+      assert.equal(home.status, 200);
+      assert.match(home.data, /Cotizar mi reparación/);
+      assert.match(home.data, /Quiénes somos/);
+      assert.ok(home.data.includes('google.com/maps/dir/'));
+      assert.equal(home.headers['x-robots-tag'], 'noindex');
+      assert.ok(home.headers['content-security-policy'].includes('frame-src https://www.google.com'));
+      const landing = await first('/planes');
       assert.equal(landing.status, 200);
       assert.match(landing.data, /Planes mensuales para tu taller/);
       assert.ok(landing.data.includes('/contacto?plan=profesional'));
@@ -1899,7 +1906,8 @@ test('demo: portada de planes, vitrina y orden aislada por navegador', () => {
       const retail = await first('/servicio-tecnico');
       assert.match(retail.data, /Cotizar mi reparación/);
       assert.ok(retail.headers['content-security-policy'].includes('frame-src https://www.google.com'));
-      assert.equal(new URL((await first('/cotizar')).headers.location).pathname, '/servicio-tecnico');
+      const quote = new URL((await first('/cotizar')).headers.location);
+      assert.equal(quote.pathname + quote.hash, '/#cotizar');
       for (const asset of ['fixsum-local.webp', 'fixsum-phone-screen.webp', 'fixsum-phone-body.webp']) {
         assert.equal((await first('/' + asset)).headers['content-type'], 'image/webp');
       }

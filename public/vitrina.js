@@ -15,6 +15,11 @@ const labelByRepair = new Map([
 const fold = (value) => value.trim().toLocaleLowerCase('es-CL').normalize('NFD').replace(/\p{M}/gu, '');
 const collator = new Intl.Collator('es-CL', { numeric: true, sensitivity: 'base' });
 const money = new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP', useGrouping: 'always' });
+const OTHER = '@otro';
+const WHATSAPP = 'https://wa.me/56964673277';
+const customDevice = $('#custom-device');
+const customProblem = $('#custom-problem');
+const notListed = $('#not-listed');
 let prices = [];
 let service = '';
 
@@ -58,8 +63,51 @@ function setSummary(quote) {
     ...(details.length ? ['Detalles: ' + details.join(' · ')] : []),
     '¿Me pueden confirmar el precio y la disponibilidad?',
   ].join('\n');
-  send.href = 'https://wa.me/56964673277?text=' + encodeURIComponent(message);
+  send.href = WHATSAPP + '?text=' + encodeURIComponent(message);
   send.removeAttribute('aria-disabled');
+}
+
+// Free-text request for repairs or models the price list does not cover yet.
+function setCustomSummary() {
+  const total = $('#summary');
+  const send = $('#send-quote');
+  const device = customDevice.value.trim();
+  const problem = customProblem.value.trim();
+  total.replaceChildren(node('strong', 'A medida'), node('p', problem
+    ? (device ? device + ' · ' : '') + 'Te respondemos por WhatsApp con el valor y el plazo.'
+    : 'Cuéntanos qué le pasa a tu celular para preparar tu mensaje.'));
+  if (!problem) {
+    send.removeAttribute('href');
+    send.setAttribute('aria-disabled', 'true');
+    return;
+  }
+  const message = [
+    '¡Hola! Quiero cotizar una reparación en Fixsum:',
+    ...(device ? ['Equipo: ' + device] : []),
+    'Problema: ' + problem,
+    '¿Me pueden decir el valor y cuánto se demora?',
+  ].join('\n');
+  send.href = WHATSAPP + '?text=' + encodeURIComponent(message);
+  send.removeAttribute('aria-disabled');
+}
+
+function chooseService(key) {
+  service = key;
+  const other = key === OTHER;
+  for (const button of serviceList.children) button.setAttribute('aria-pressed', String(button.dataset.service === key));
+  $('.device-selects').hidden = other;
+  $('#custom-quote').hidden = !other;
+  notListed.hidden = other;
+  if (other) {
+    $('#variants-field').hidden = true;
+    if (!customDevice.value && brand.value) customDevice.value = model.value.startsWith(brand.value) ? model.value : [brand.value, model.value].filter(Boolean).join(' ');
+    $('#catalog-status').textContent = 'Escribe tu equipo y la falla. Lo enviamos por WhatsApp.';
+    setCustomSummary();
+    return;
+  }
+  showOptions(brand, 'Selecciona la marca', matchingPrices(), 'brand');
+  showModels();
+  $('#catalog-status').textContent = 'Elige la marca y el modelo de tu celular.';
 }
 
 function matchingPrices() {
@@ -85,6 +133,7 @@ function showVariants() {
     return label;
   }));
   $('#variants-field').hidden = !rows.length;
+  notListed.hidden = !service;
   setSummary(null);
 }
 
@@ -93,26 +142,26 @@ function showModels() {
   showVariants();
 }
 
+function serviceButton(key, name, symbol) {
+  const button = node('button');
+  button.type = 'button';
+  button.className = 'service-option';
+  button.dataset.service = key;
+  button.setAttribute('aria-pressed', String(service === key));
+  button.append(icon(symbol), node('span', name));
+  button.addEventListener('click', () => {
+    if (service !== key) chooseService(key);
+  });
+  return button;
+}
+
 function showServices() {
   const services = new Map(prices.map(({ repair }) => [fold(repair), repair]));
   const keys = [...new Set([...labelByRepair.keys(), ...services.keys()])].filter((key) => services.has(key));
   serviceList.replaceChildren(...keys.map((key) => {
-    const button = node('button');
     const [name, symbol] = labelByRepair.get(key) || [services.get(key), 'workshop'];
-    button.type = 'button';
-    button.className = 'service-option';
-    button.setAttribute('aria-pressed', 'false');
-    button.append(icon(symbol), node('span', name));
-    button.addEventListener('click', () => {
-      if (service === key) return;
-      service = key;
-      for (const sibling of serviceList.children) sibling.setAttribute('aria-pressed', String(sibling === button));
-      showOptions(brand, 'Selecciona la marca', matchingPrices(), 'brand');
-      showModels();
-      $('#catalog-status').textContent = 'Elige la marca y el modelo de tu celular.';
-    });
-    return button;
-  }));
+    return serviceButton(key, name, symbol);
+  }), serviceButton(OTHER, 'Otro', 'other'));
 }
 
 async function loadCatalog() {
@@ -126,10 +175,11 @@ async function loadCatalog() {
     if (!response.ok) throw new Error();
     ({ prices } = await response.json());
     showServices();
-    status.textContent = prices.length ? 'Selecciona un tipo de reparación.' : 'El taller aún no tiene precios publicados.';
+    status.textContent = prices.length ? 'Selecciona un tipo de reparación.' : 'Elige «Otro» y cuéntanos qué necesitas.';
   } catch {
-    status.textContent = 'No pudimos cargar los precios. Puedes reintentar o escribirnos por WhatsApp.';
+    status.textContent = 'No pudimos cargar los precios. Puedes reintentar o elegir «Otro» y escribirnos.';
     retry.hidden = false;
+    serviceList.replaceChildren(serviceButton(OTHER, 'Otro', 'other'));
   } finally {
     $('#quote').removeAttribute('aria-busy');
   }
@@ -141,6 +191,12 @@ model.addEventListener('change', () => {
   showVariants();
 });
 $('#catalog-retry').addEventListener('click', loadCatalog);
+customDevice.addEventListener('input', setCustomSummary);
+customProblem.addEventListener('input', setCustomSummary);
+notListed.addEventListener('click', () => {
+  chooseService(OTHER);
+  customProblem.focus();
+});
 loadCatalog();
 
 const dialog = $('#track-dialog');
@@ -170,21 +226,6 @@ $('#tracking-form').addEventListener('submit', (event) => {
   trackingInput.focus();
 });
 
-const mapButton = $('#load-map');
-mapButton.addEventListener('click', () => {
-  const map = $('#map');
-  map.hidden = !map.hidden;
-  mapButton.setAttribute('aria-expanded', String(!map.hidden));
-  mapButton.textContent = map.hidden ? 'Ver mapa' : 'Ocultar mapa';
-  if (!map.hidden && !map.childElementCount) {
-    const frame = node('iframe');
-    frame.title = 'Ubicación de ejemplo en Rancagua, Google Maps';
-    frame.referrerPolicy = 'no-referrer';
-    frame.src = 'https://www.google.com/maps?output=embed&q=' + encodeURIComponent('Paseo Independencia 650, Rancagua, Chile');
-    map.append(frame);
-  }
-});
-
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const scene = $('#phone-scene');
 let animationPending = false;
@@ -209,4 +250,4 @@ const observer = new IntersectionObserver((items) => {
     observer.unobserve(item.target);
   }
 }, { threshold: 0.15 });
-document.querySelectorAll('.section-heading, .about-copy, .demo-card').forEach((section) => observer.observe(section));
+document.querySelectorAll('.section-heading, .about-copy, .values, .location-grid, .demo-card').forEach((section) => observer.observe(section));

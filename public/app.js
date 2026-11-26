@@ -1149,13 +1149,13 @@ async function customerPrivacy(id, el) {
 
 async function pageInventory(el) {
   el.innerHTML = pageTop('Inventario', `${isRole('manager') ? '<button class="btn" id="imp">Importar CSV</button><button class="btn" id="count">Conteo de stock</button><button class="btn primary" id="new">+ Nuevo ítem</button>' : ''}`) + `
-    <div class="card"><div class="row"><div class="grow">${searchBox('id="q" aria-label="Buscar en inventario" placeholder="Nombre, SKU o código de barras"')}</div>${sel('kind', [['', 'Todos los tipos'], ['part', 'Repuestos'], ['product', 'Productos'], ['service', 'Servicios']], '')}<label class="check"><input type="checkbox" id="low"> Solo stock bajo</label></div><div id="res" class="search-results spaced-results">${skeletonRows()}</div></div>`;
+    <div class="card"><div class="row inventory-filters"><div class="grow">${searchBox('id="q" aria-label="Buscar en inventario" placeholder="Nombre, SKU o código de barras"')}</div>${sel('kind', [['', 'Todos los tipos'], ['part', 'Repuestos'], ['product', 'Productos'], ['service', 'Servicios']], '')}<label class="check"><input type="checkbox" id="low"> Solo stock bajo</label></div><div id="res" class="search-results spaced-results">${skeletonRows()}</div></div>`;
   const box = $('#res', el);
   const load = resultLoader(box, () => {
     const qs = new URLSearchParams({ q: $('#q').value, kind: $('[name=kind]', el).value, low: $('#low').checked ? '1' : '' });
     return GET('/items?' + qs);
   }, (rows) => {
-    box.innerHTML = rows.length ? `<div class="table-wrap"><table><tr><th>Ítem</th><th>Categoría</th><th>Proveedor</th><th class="right">Costo neto</th><th class="right">Precio</th><th class="right">Stock</th></tr>
+    box.innerHTML = rows.length ? `<div class="table-wrap"><table class="mobile-records inventory-records"><tr><th>Ítem</th><th>Categoría</th><th>Proveedor</th><th class="right">Costo neto</th><th class="right">Precio</th><th class="right">Stock</th></tr>
       ${rows.map((i) => `<tr class="click" data-href="#/inventory/${i.id}"><td>${esc(i.name)}<div class="small muted mono">${esc(i.sku)}</div></td><td>${esc(i.category)}</td><td>${esc(i.supplier)}</td><td class="right">${money(i.cost)}</td><td class="right">${money(i.price)}</td>
       <td class="right">${i.kind === 'service' ? '—' : `<span class="pill ${i.stock <= i.min_stock ? 'bad' : 'ok'}">${i.stock}</span>`}</td></tr>`).join('')}</table></div>` : '<div class="empty">Sin ítems.</div>';
     bindRows(el);
@@ -1314,68 +1314,190 @@ async function pageItem(el, id) {
 }
 
 // ------------------------------------------------------------------ repair price list
+// The list is read service first (Cambio de pantalla → modelo → opciones), the way
+// the owner thinks about a quote, instead of one long list of every price.
 async function pagePrices(el) {
-  let rows = await GET('/prices');
+  let [rows, catalog] = await Promise.all([GET('/prices'), GET('/ticket-options')]);
   if (!el.isConnected) return;
   const manage = isRole('manager');
-  el.innerHTML = pageTop('Lista de precios', `
-    ${manage ? '<button class="btn primary" id="new">Agregar precio</button>' : ''}
-    <a class="btn" href="/cotizar" target="_blank" rel="noopener">Ver cotizador</a>`) + `
-    <section class="card price-toolbar">
-      ${field('Buscar precios', inp('price_query', '', 'type="search" placeholder="Ej. iPhone 13 pantalla OLED"'))}
-      <div class="row"><button class="btn" type="button" id="copy-quote">Copiar enlace del cotizador</button>
-      ${manage ? '<button class="btn" type="button" id="sample-prices">Cargar precios de referencia</button>' : ''}</div>
-    </section><div class="price-groups" id="res"></div>`;
-  const result = $('#res', el);
-  const search = $('[name="price_query"]', el);
-  const groupKey = (p) => JSON.stringify([p.brand, p.model, p.repair].map((name) => name.trim().toLocaleLowerCase('es-CL')));
-  const fold = (value) => value.toLocaleLowerCase('es-CL').normalize('NFD').replace(/\p{M}/gu, '');
+  const fold = (value) => String(value ?? '').trim().toLocaleLowerCase('es-CL').normalize('NFD').replace(/\p{M}/gu, '');
+  const modelKey = (p) => JSON.stringify([fold(p.brand), fold(p.model)]);
   const byId = (id) => rows.find((p) => p.id === Number(id));
-  function draw(openKey) {
-    const open = new Set($$('details[open]', result).map((node) => node.dataset.group));
-    if (openKey) open.add(openKey);
-    const words = fold(search.value).trim().split(/\s+/).filter(Boolean);
-    const groups = new Map();
-    for (const p of rows) {
-      const name = fold([p.brand, p.model, p.repair, p.variant].join(' '));
-      if (!words.every((word) => name.includes(word))) continue;
-      const key = groupKey(p);
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(p);
+  const byModel = (a, b) => a.brand.localeCompare(b.brand, 'es-CL') || a.model.localeCompare(b.model, 'es-CL', { numeric: true });
+  const state = { service: '', brand: '', model: '' };
+  el.innerHTML = pageTop('Lista de precios', `
+    ${manage ? `<button class="btn" id="new-service">${icon('plus')}Nuevo servicio</button><button class="btn primary" id="new">${icon('plus')}Agregar precio</button>` : ''}
+    <a class="btn" href="/cotizar" target="_blank" rel="noopener">Ver cotizador</a>`) + `
+    <section class="card price-services-card">
+      <div class="price-services-head"><h2>¿Qué servicio quieres revisar?</h2>
+        <div class="row"><button class="btn sm" type="button" id="copy-quote">Copiar enlace del cotizador</button>
+        ${manage ? '<button class="btn sm" type="button" id="sample-prices">Cargar precios de referencia</button>' : ''}</div></div>
+      <div class="price-services" id="services" role="group" aria-label="Servicios"></div>
+    </section>
+    <section id="service-view"></section>`;
+  const servicesBox = $('#services', el);
+  const view = $('#service-view', el);
+
+  function services() {
+    const names = new Map();
+    for (const name of [...catalog.repairs, ...rows.map((p) => p.repair)]) if (!names.has(fold(name))) names.set(fold(name), name.trim());
+    const count = (key) => new Set(rows.filter((p) => fold(p.repair) === key).map(modelKey)).size;
+    // The shop's own order of repair types (Ajustes) first, so the usual services lead.
+    const order = (key) => { const i = (S.repair_types || []).findIndex((name) => fold(name) === key); return i < 0 ? Infinity : i; };
+    return [...names].map(([key, name]) => ({ key, name, models: count(key) }))
+      .sort((a, b) => (b.models > 0) - (a.models > 0) || order(a.key) - order(b.key) || a.name.localeCompare(b.name, 'es-CL'));
+  }
+  function drawServices() {
+    const list = services();
+    if (!list.some((s) => s.key === state.service)) state.service = list.find((s) => s.models)?.key || list[0]?.key || '';
+    servicesBox.innerHTML = list.map((s) => `<button type="button" class="price-service ${s.models ? '' : 'empty'}" data-service="${esc(s.key)}" aria-pressed="${s.key === state.service}">
+      <strong>${esc(s.name)}</strong><small>${s.models ? (s.models === 1 ? '1 modelo' : `${s.models} modelos`) : 'Sin precios'}</small></button>`).join('')
+      + (manage ? `<button type="button" class="price-service add" id="add-service">${icon('plus')}<strong>Nuevo servicio</strong><small>Crear tipo de reparación</small></button>` : '');
+    for (const button of $$('[data-service]', servicesBox)) {
+      button.onclick = () => {
+        if (state.service === button.dataset.service) return;
+        Object.assign(state, { service: button.dataset.service, brand: '', model: '' });
+        drawServices();
+        drawService();
+      };
     }
-    result.innerHTML = groups.size ? [...groups].map(([key, variants]) => {
-      const first = variants[0];
-      return `<details class="card price-group" data-group="${esc(key)}" ${words.length || open.has(key) ? 'open' : ''}>
-        <summary><span><strong>${esc(first.repair)}</strong><small>${esc(first.brand)} ${esc(first.model)}</small></span>
-          <span class="small muted">${variants.length === 1 ? '1 precio' : `${variants.length} precios`} ${icon('right')}</span></summary>
-        <div class="price-variants">${variants.map((p) => `<div class="price-variant">
-          <div class="price-variant-name"><strong>${esc(p.variant || 'Precio base')}</strong>
-            <span class="pill ${p.published ? 'ok' : ''}">${p.published ? 'En el cotizador' : 'Solo taller'}</span>
-            ${p.part_name ? `<small>${esc(p.part_name)} · ${esc(p.part_stock)} en stock</small>` : ''}</div>
+    if (manage) $('#add-service', servicesBox).onclick = act(newService);
+    // On phones the services scroll sideways; keep the chosen one in view.
+    const chosen = $('[aria-pressed="true"]', servicesBox);
+    if (chosen && servicesBox.scrollWidth > servicesBox.clientWidth) servicesBox.scrollLeft = chosen.offsetLeft - servicesBox.offsetLeft - 4;
+  }
+
+  function drawService() {
+    const service = services().find((s) => s.key === state.service);
+    if (!service) {
+      view.innerHTML = `<p class="card empty">Aún no hay servicios. ${manage ? 'Crea el primero con «Nuevo servicio».' : ''}</p>`;
+      return;
+    }
+    const prices = rows.filter((p) => fold(p.repair) === state.service);
+    const models = new Map();
+    for (const p of prices) {
+      const key = modelKey(p);
+      if (!models.has(key)) models.set(key, { key, brand: p.brand, model: p.model, prices: [] });
+      models.get(key).prices.push(p);
+    }
+    const brands = [...new Map(prices.map((p) => [fold(p.brand), p.brand])).values()].sort((a, b) => a.localeCompare(b, 'es-CL'));
+    if (state.brand && !brands.some((b) => fold(b) === state.brand)) state.brand = '';
+    if (state.model && !models.has(state.model)) state.model = '';
+    const cheapest = prices.length ? Math.min(...prices.map((p) => p.price)) : 0;
+    const published = prices.filter((p) => p.published).length;
+    view.innerHTML = `<div class="card price-service-view">
+      <header class="price-service-title">
+        <div><h2>${esc(service.name)}</h2><p class="muted small">${prices.length
+          ? `${models.size === 1 ? '1 modelo' : `${models.size} modelos`} · desde ${money(cheapest)} · ${published} de ${prices.length} ${prices.length === 1 ? 'opción publicada' : 'opciones publicadas'} en el cotizador`
+          : 'Este servicio aún no tiene precios.'}</p></div>
+        ${manage ? `<button class="btn primary" id="add-here">${icon('plus')}Agregar modelo y precio</button>` : ''}
+      </header>
+      ${prices.length ? `<div class="price-filters">
+        ${field('Marca', `<select id="brand-filter"><option value="">Todas las marcas</option>${brands.map((b) => `<option value="${esc(fold(b))}" ${fold(b) === state.brand ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select>`)}
+        ${field('Buscar modelo', '<input type="search" id="model-filter" placeholder="Ej. iPhone 13 o A54" autocomplete="off">')}
+      </div>
+      <div class="price-browser">
+        <div class="price-model-list" id="model-list" role="list"></div>
+        <div class="price-model-detail" id="model-detail"></div>
+      </div>` : `<div class="empty">${manage ? 'Agrega el primer modelo con su precio para que aparezca en el cotizador.' : 'Pide a un encargado que agregue precios para este servicio.'}</div>`}
+    </div>`;
+    if (manage) $('#add-here', view).onclick = act(() => editPrice(null, { defaults: { repair: service.name } }));
+    if (!prices.length) return;
+    const browser = $('.price-browser', view);
+    const listBox = $('#model-list', view);
+    const detail = $('#model-detail', view);
+    const queryInput = $('#model-filter', view);
+    function drawList() {
+      const words = fold(queryInput.value).split(/\s+/).filter(Boolean);
+      const visible = [...models.values()]
+        .filter((m) => (!state.brand || fold(m.brand) === state.brand) && words.every((w) => fold(`${m.brand} ${m.model} ${m.prices.map((p) => p.variant).join(' ')}`).includes(w)))
+        .sort(byModel);
+      listBox.innerHTML = visible.length ? visible.map((m) => {
+        const from = Math.min(...m.prices.map((p) => p.price));
+        const live = m.prices.some((p) => p.published);
+        return `<button type="button" role="listitem" class="price-model" data-model="${esc(m.key)}" aria-current="${m.key === state.model}">
+          <span><strong>${esc(m.model)}</strong><small>${esc(m.brand)} · ${m.prices.length === 1 ? '1 opción' : `${m.prices.length} opciones`}${live ? '' : ' · Solo taller'}</small></span>
+          <span class="price-from"><small>desde</small>${money(from)}</span>${icon('right')}</button>`;
+      }).join('') : '<div class="empty">No encontramos modelos con ese filtro.</div>';
+      for (const button of $$('[data-model]', listBox)) button.onclick = () => { state.model = button.dataset.model; drawList(); drawDetail(true); };
+    }
+    function drawDetail(focus = false) {
+      const m = models.get(state.model);
+      browser.classList.toggle('has-model', Boolean(m));
+      if (!m) {
+        detail.innerHTML = `<div class="price-model-placeholder">${icon('tag')}<p>Elige un modelo para ver sus opciones de repuesto y precios.</p></div>`;
+        return;
+      }
+      const options = [...m.prices].sort((a, b) => a.price - b.price);
+      detail.innerHTML = `<button type="button" class="btn sm price-back" id="back-models">${icon('back')}Volver a modelos</button>
+        <div class="price-detail-head"><div><small class="muted">${esc(m.brand)} · ${esc(service.name)}</small><h3 tabindex="-1">${esc(m.model)}</h3></div>
+          ${manage ? `<button class="btn" data-add-variant="${options[0].id}">${icon('plus')}Agregar opción</button>` : ''}</div>
+        <div class="price-options">${options.map((p) => `<article class="price-option">
+          <div class="price-option-main"><strong>${esc(p.variant || 'Precio base')}</strong>
+            <span class="pill ${p.published ? 'ok' : ''}">${p.published ? 'En el cotizador' : 'Solo taller'}</span></div>
           <b class="price-amount">${money(p.price)}</b>
-          ${manage ? `<div class="row"><button class="btn sm" data-edit="${p.id}">Editar</button>
-            ${p.published ? `<button class="btn sm" data-hide="${p.id}">Despublicar</button>` : ''}
-            <button class="btn sm danger" data-delete="${p.id}">Eliminar</button></div>` : ''}</div>`).join('')}
-          ${manage ? `<button class="btn" data-add-variant="${first.id}">${icon('plus')}Agregar variante</button>` : ''}</div></details>`;
-    }).join('') : `<p class="card empty">${words.length ? 'No encontramos precios para esa búsqueda.' : 'Aún no hay precios.'}</p>`;
-    for (const button of $$('button', result)) button.onclick = act(() => changePrice(button.dataset));
+          <p class="price-option-meta small muted">${[p.minutes ? `${p.minutes} min` : '', p.warranty_days ? `${p.warranty_days} días de garantía` : '', p.part_name ? `${esc(p.part_name)} · ${esc(p.part_stock)} en stock` : ''].filter(Boolean).join(' · ') || 'Sin detalles'}</p>
+          ${manage ? `<div class="price-option-actions"><button class="btn sm" data-edit="${p.id}">Editar</button>
+            ${p.published ? `<button class="btn sm" data-hide="${p.id}">Despublicar</button>` : `<button class="btn sm" data-show="${p.id}">Publicar</button>`}
+            <button class="btn sm danger" data-delete="${p.id}">Eliminar</button></div>` : ''}</article>`).join('')}</div>`;
+      $('#back-models', detail).onclick = () => { state.model = ''; drawList(); drawDetail(); listBox.scrollIntoView({ block: 'nearest' }); };
+      for (const button of $$('[data-edit],[data-add-variant],[data-hide],[data-show],[data-delete]', detail)) button.onclick = act(() => changePrice(button.dataset));
+      if (focus) {
+        $('h3', detail).focus({ preventScroll: true });
+        if (matchMedia('(max-width: 860px)').matches) detail.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      }
+    }
+    $('#brand-filter', view).onchange = (e) => { state.brand = e.target.value; drawList(); };
+    queryInput.oninput = drawList;
+    // On wide screens the detail sits beside the list, so open the first model instead of an empty panel.
+    if (!state.model && !matchMedia('(max-width: 860px)').matches) {
+      state.model = [...models.values()].filter((m) => !state.brand || fold(m.brand) === state.brand)
+        .sort(byModel)[0]?.key || '';
+    }
+    drawList();
+    drawDetail();
   }
+
   async function reload(p) {
-    rows = await GET('/prices');
-    if (el.isConnected) draw(p && groupKey(p));
-  }
-  const editPrice = async (p, group = p) => {
-    const [items, catalog] = await Promise.all([GET('/items?kind=part'), GET('/ticket-options')]);
+    [rows, catalog] = await Promise.all([GET('/prices'), GET('/ticket-options')]);
     if (!el.isConnected) return;
+    if (p) Object.assign(state, { service: fold(p.repair), model: modelKey(p) });
+    drawServices();
+    drawService();
+  }
+
+  function newService() {
+    const m = modal(`<h2>Nuevo servicio</h2>
+      <p class="muted">Crea un tipo de reparación, por ejemplo «Cambio de cámara» o «Limpieza de placa». Después agrégale modelos y precios.</p>
+      <form>${field('Nombre del servicio', inp('name', '', 'required autofocus maxlength="100" placeholder="Ej. Cambio de cámara trasera"'))}
+      <button class="btn primary">Crear servicio</button></form>`);
+    $('form', m).onsubmit = act(async (e) => {
+      const name = e.target.elements.name.value.trim();
+      catalog = await POST('/ticket-options', { kind: 'repair', name });
+      closeModal();
+      Object.assign(state, { service: fold(name), brand: '', model: '' });
+      drawServices();
+      drawService();
+      toast('Servicio creado. Ahora agrégale un modelo y su precio.');
+    });
+  }
+
+  // group: existing price whose brand, model and service a new option copies.
+  // defaults: values to pre-fill when starting a new model.
+  const editPrice = async (p, { group = p, defaults = {} } = {}) => {
+    const [items, options] = await Promise.all([GET('/items?kind=part'), GET('/ticket-options')]);
+    if (!el.isConnected) return;
+    catalog = options;
+    const addingOption = Boolean(group && !p);
     const knownPhone = group && catalog.models.some((model) => model.brand === group.brand && model.name === group.model && model.device_type === 'Phone');
     const deviceType = p?.device_type ?? (group && !knownPhone ? group.device_type : 'Phone');
     const parts = items.map((item) => [item.id, item.name]);
     if (p?.item_id && !items.some((item) => item.id === p.item_id)) parts.unshift([p.item_id, p.part_name]);
-    const m = modal(`<h2>${p ? 'Editar precio' : group ? 'Agregar variante' : 'Agregar precio de reparación'}</h2>
+    const m = modal(`<h2>${p ? 'Editar precio' : addingOption ? `Agregar opción · ${esc(group.model)}` : 'Agregar precio de reparación'}</h2>
       <form><div class="grid g2">
         ${field('Tipo de equipo', sel('device_type', [['Phone', 'Celular'], ['', 'Otro tipo de equipo']], deviceType))}
-        ${catalogField('brand', { required: true })}${catalogField('model', { required: true })}${catalogField('repair', { required: true })}
-        ${field('Tipo de repuesto', inp('variant', p?.variant, `maxlength="100" placeholder="Ej. OLED alternativo" list="price-variant-options" ${group && !p ? 'required autofocus' : ''}`))}
+        ${catalogField('repair', { required: true })}${catalogField('brand', { required: true })}${catalogField('model', { required: true })}
+        ${field('Tipo de repuesto', inp('variant', p?.variant, `maxlength="100" placeholder="Ej. OLED alternativo" list="price-variant-options" ${addingOption ? 'required autofocus' : ''}`))}
         <datalist id="price-variant-options">${['Original', 'Original reacondicionado', 'OLED alternativo', 'Incell alternativo', 'LCD alternativo', 'Alternativa compatible'].map((v) => `<option value="${esc(v)}"></option>`).join('')}</datalist>
         ${field('Precio final (CLP)', inp('price', p?.price, 'type="number" min="0" required'))}
         ${field('Tiempo estimado (minutos)', inp('minutes', p?.minutes ?? 60, 'type="number" min="0" step="1"'))}
@@ -1386,13 +1508,13 @@ async function pagePrices(el) {
       <p class="muted small">El cliente verá el tipo de repuesto y el precio de la reparación.</p></div>
       <button class="btn primary">Guardar precio</button></form>`);
     const f = $('form', m);
-    const choices = bindTicketCatalog(f, catalog, { brand: group?.brand, model: group?.model, repair: group?.repair });
+    const choices = bindTicketCatalog(f, catalog, { brand: group?.brand, model: group?.model, repair: group?.repair || defaults.repair });
     function publication() {
       const phone = f.elements.device_type.value === 'Phone';
       const visible = f.elements.published;
       $('.price-publish', f).hidden = visible.disabled = !phone;
       if (!phone) visible.checked = false;
-      f.elements.variant.required = visible.checked || Boolean(group && !p);
+      f.elements.variant.required = visible.checked || addingOption;
     }
     f.elements.device_type.onchange = () => { choices.refreshModel(); publication(); };
     f.elements.published.onchange = publication;
@@ -1405,24 +1527,25 @@ async function pagePrices(el) {
       toast(saved.published ? 'Precio guardado y publicado' : 'Precio guardado');
     });
   };
-  async function changePrice({ edit, addVariant, hide, delete: remove }) {
+  async function changePrice({ edit, addVariant, hide, show, delete: remove }) {
     if (edit) return editPrice(byId(edit));
-    if (addVariant) return editPrice(null, byId(addVariant));
-    if (hide) {
-      await PUT('/prices/' + hide, { published: false });
-      await reload(byId(hide));
-      toast('Precio despublicado');
+    if (addVariant) return editPrice(null, { group: byId(addVariant) });
+    if (hide || show) {
+      const saved = await PUT('/prices/' + (hide || show), { published: Boolean(show) });
+      await reload(saved);
+      toast(show ? 'Precio publicado en el cotizador' : 'Precio despublicado');
     }
     if (remove && confirm('¿Eliminar este precio de la lista?')) {
+      const p = byId(remove);
       await DEL('/prices/' + remove);
-      await reload(byId(remove));
+      await reload(p);
       toast('Precio eliminado');
     }
   }
-  search.oninput = () => draw();
   $('#copy-quote', el).onclick = act(() => copyLink(new URL('/cotizar', S.public_url || location.origin).href, 'Enlace del cotizador'));
   if (manage) {
-    $('#new', el).onclick = act(() => editPrice(null));
+    $('#new', el).onclick = act(() => editPrice(null, { defaults: { repair: services().find((s) => s.key === state.service)?.name } }));
+    $('#new-service', el).onclick = act(newService);
     $('#sample-prices', el).onclick = () => {
       const m = modal('<h2>Cargar precios de referencia</h2><p>Se agregarán precios editables de pantallas, baterías, puertos de carga y tapas para celulares. Revisa cada precio antes de publicarlo.</p><form><button class="btn primary">Cargar como borradores</button></form>');
       $('form', m).onsubmit = act(async () => {
@@ -1433,7 +1556,8 @@ async function pagePrices(el) {
       });
     };
   }
-  draw();
+  drawServices();
+  drawService();
 }
 
 // ------------------------------------------------------------------ point of sale
@@ -1642,13 +1766,13 @@ function settlementModal({ create = false, total, deposit_total = 0, balance, ex
 }
 
 async function pageInvoices(el) {
-  el.innerHTML = pageTop('Ventas', `<a class="btn primary" href="#/pos">${icon('plus')}Nueva venta</a>`) + `<div class="card"><div class="row"><div class="grow">${searchBox('id="q" aria-label="Buscar ventas" placeholder="Número, folio o cliente"')}</div>${sel('status', [['', 'Todas'], ...Object.entries(LABELS.inv)], '')}<input type="date" id="from" aria-label="Desde"><input type="date" id="to" aria-label="Hasta"></div><div id="res" class="search-results spaced-results">${skeletonRows()}</div></div>`;
+  el.innerHTML = pageTop('Ventas', `<a class="btn primary" href="#/pos">${icon('plus')}Nueva venta</a>`) + `<div class="card"><div class="row sales-filters"><div class="grow">${searchBox('id="q" aria-label="Buscar ventas" placeholder="Número, folio o cliente"')}</div>${sel('status', [['', 'Todas'], ...Object.entries(LABELS.inv)], '')}<input type="date" id="from" aria-label="Desde"><input type="date" id="to" aria-label="Hasta"></div><div id="res" class="search-results spaced-results">${skeletonRows()}</div></div>`;
   const box = $('#res', el);
   const load = resultLoader(box, () => {
     const qs = new URLSearchParams({ q: $('#q').value, status: $('[name=status]', el).value, from: $('#from').value, to: $('#to').value });
     return GET('/invoices?' + qs);
   }, (rows) => {
-    box.innerHTML = rows.length ? `<div class="table-wrap"><table><tr><th>Venta</th><th>Tipo / Folio SII</th><th>Cliente</th><th>Fecha</th><th>Estado</th><th class="right">Total</th><th class="right">Saldo pendiente</th></tr>${rows.map((i) => `<tr class="click" data-href="#/invoices/${i.id}"><td class="mono">${esc(i.number)}</td><td>${esc(DOC_TYPES[i.doc_type])}${i.folio ? ` · ${esc(i.folio)}` : ''}</td><td>${esc(i.customer_name || 'Cliente ocasional')}</td><td>${dt(i.created_at)}</td><td>${statusPill(i.status, 'inv')}</td><td class="right">${money(i.total)}</td><td class="right">${i.status === 'void' ? '—' : money(i.total - i.paid)}</td></tr>`).join('')}</table></div>` : '<div class="empty">Sin ventas.</div>';
+    box.innerHTML = rows.length ? `<div class="table-wrap"><table class="mobile-records sales-records"><tr><th>Venta</th><th>Tipo / Folio SII</th><th>Cliente</th><th>Fecha</th><th>Estado</th><th class="right">Total</th><th class="right">Saldo pendiente</th></tr>${rows.map((i) => `<tr class="click" data-href="#/invoices/${i.id}"><td class="mono">${esc(i.number)}</td><td>${esc(DOC_TYPES[i.doc_type])}${i.folio ? ` · ${esc(i.folio)}` : ''}</td><td>${esc(i.customer_name || 'Cliente ocasional')}</td><td>${dt(i.created_at)}</td><td>${statusPill(i.status, 'inv')}</td><td class="right">${money(i.total)}</td><td class="right">${i.status === 'void' ? '—' : money(i.total - i.paid)}</td></tr>`).join('')}</table></div>` : '<div class="empty">Sin ventas.</div>';
     bindRows(el);
   });
   $$('input,select', el).forEach((x) => (x.oninput = () => load(x.id === 'q' ? 180 : 0)));

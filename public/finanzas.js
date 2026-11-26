@@ -69,7 +69,7 @@ async function pageGastos(el) {
   el.innerHTML = pageTop('Gastos', buttons) + nav + `<div class="grid g3 expense-groups">${purchaseSummaryRows(totals).map(([title, value]) => `<div class="card stat"><div class="l">${title}</div><div class="n">${money(value)}</div></div>`).join('')}</div><div class="card">
     ${financeMonthInput(month)}
     <div class="expense-filter">${field('Ver gastos por respaldo', sel('purchase_group', [['', 'Todos'], ...Object.entries(PURCHASE_GROUPS)], ''))}</div>
-    ${rows.length ? `<div class="table-wrap"><table style="margin-top:10px">
+    ${rows.length ? `<div class="table-wrap"><table class="expense-table" style="margin-top:10px">
       <thead><tr><th>Fecha</th><th>Categoría</th><th>Proveedor</th><th>Documento</th><th class="right">Neto</th><th class="right">IVA</th><th class="right">Total</th><th>IVA crédito</th><th>Acciones</th></tr></thead>
       <tbody>${rows.map((e) => `<tr data-expense-group="${purchaseGroup(e)}"><td>${d(e.date)}</td><td>${esc(e.category)}${e.description ? `<div class="small muted">${esc(e.description)}</div>` : ''}</td>
         <td>${esc(e.supplier_name || '—')}${e.inventory_item_id ? `<div class="small"><a href="#/inventory/${e.inventory_item_id}">Ver ítem</a></div>` : e.po_id ? `<div class="small"><a href="#/purchase-orders/${e.po_id}">Ver OC</a></div>` : ''}</td>

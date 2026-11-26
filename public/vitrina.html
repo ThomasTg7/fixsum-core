@@ -21,6 +21,12 @@
     <symbol id="location" viewBox="0 0 24 24"><path d="M19 10c0 5-7 10-7 10S5 15 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2.5"/></symbol>
     <symbol id="track-icon" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="16" rx="3"/><path d="M8 3h8v5H8zm0 12 2.5 2.5L16 12"/></symbol>
     <symbol id="workshop" viewBox="0 0 24 24"><path d="M14.7 6.3a5 5 0 0 0-6.1 6.1l-5 5a2 2 0 1 0 2.8 2.8l5-5a5 5 0 0 0 6.1-6.1l-3 3-2.8-2.8Z"/></symbol>
+    <symbol id="other" viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H11l-4.5 4v-4h0A2.5 2.5 0 0 1 4 13.5Z"/><path d="M8.5 9.5h.01M12 9.5h.01M15.5 9.5h.01"/></symbol>
+    <symbol id="route" viewBox="0 0 24 24"><path d="m3 11 18-8-8 18-2-8Z"/></symbol>
+    <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="shield" viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6Z"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="search-device" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></symbol>
+    <symbol id="layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5Z"/><path d="m3 13 9 5 9-5"/></symbol>
     <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
   </svg>
   <header class="site-nav">
@@ -28,7 +34,8 @@
       <a class="wordmark" href="#inicio" aria-label="Fixsum, inicio"><img src="/logo.svg" width="33" height="33" alt="">Fixsum</a>
       <nav aria-label="Navegación principal">
         <a href="#cotizar">Cotizar</a>
-        <a href="#nosotros">Nosotros</a>
+        <a href="#nosotros">Quiénes somos</a>
+        <a href="#ubicacion">Cómo llegar</a>
         <button type="button" class="nav-track" data-open-tracking>Seguir mi orden</button>
       </nav>
     </div>
@@ -57,7 +64,7 @@
       <div class="section-heading">
         <p class="eyebrow">Cotizador online</p>
         <h2 id="quote-title">¿Qué necesita tu celular?</h2>
-        <p>Elige el servicio, busca tu modelo y compara los repuestos disponibles.</p>
+        <p>Elige el servicio, busca tu modelo y compara los repuestos. Si tu falla no aparece, elige <strong>Otro</strong> y cuéntanos qué pasa.</p>
       </div>
       <div class="quote-grid" id="quote" aria-busy="true">
         <div class="quote-controls">
@@ -66,7 +73,12 @@
             <label for="brand">Marca<select id="brand" disabled><option value="">Selecciona la marca</option></select></label>
             <label for="model">Modelo<select id="model" disabled><option value="">Selecciona el modelo</option></select></label>
           </div>
+          <div class="custom-quote" id="custom-quote" hidden>
+            <label for="custom-device">Marca y modelo<input id="custom-device" maxlength="80" autocomplete="off" placeholder="Ej. Samsung Galaxy A54"></label>
+            <label for="custom-problem">¿Qué le pasa a tu celular?<textarea id="custom-problem" rows="4" maxlength="600" placeholder="Ej. Se mojó y no enciende, o la cámara se ve borrosa."></textarea></label>
+          </div>
           <p id="catalog-status" role="status">Cargando catálogo…</p>
+          <button type="button" class="text-button" id="not-listed" hidden>¿No encuentras tu modelo o tu falla? Escríbenos aquí</button>
           <button type="button" class="site-button light-outline" id="catalog-retry" hidden>Volver a cargar</button>
           <fieldset id="variants-field" hidden><legend>Opciones de repuesto</legend><div id="variants"></div></fieldset>
         </div>
@@ -81,19 +93,46 @@
       <noscript><p>Activa JavaScript para usar el cotizador y abrir el seguimiento.</p></noscript>
     </section>
     <section class="about-section" id="nosotros" aria-labelledby="about-title">
-      <div class="site-width section about-grid">
-        <div class="about-copy">
-          <p class="eyebrow">Nosotros</p>
-          <h2 id="about-title">Tu taller en Rancagua.</h2>
-          <p>En Fixsum recibimos tu equipo, revisamos la falla y te contamos qué opciones tienes antes de reparar. Con el enlace de tu orden puedes revisar cómo va el trabajo.</p>
-          <div class="location-info"><span class="summary-icon"><svg class="icon"><use href="#location"/></svg></span><div><strong>Paseo Independencia 650, Rancagua</strong><small>Ubicación de ejemplo para esta demo.</small></div></div>
-          <div class="actions">
-            <button type="button" class="site-button light-outline" id="load-map" aria-controls="map" aria-expanded="false">Ver mapa</button>
-            <a class="map-link" href="https://www.google.com/maps/search/?api=1&amp;query=Paseo%20Independencia%20650%2C%20Rancagua%2C%20Chile" target="_blank" rel="noopener noreferrer">Abrir en Google Maps</a>
+      <div class="site-width section">
+        <div class="about-grid">
+          <div class="about-copy">
+            <p class="eyebrow">Quiénes somos</p>
+            <h2 id="about-title">Técnicos de Rancagua, cerca de ti.</h2>
+            <p>Somos un servicio técnico de celulares en el centro de Rancagua. Recibimos tu equipo, revisamos la falla y te explicamos las opciones antes de reparar, sin letra chica.</p>
+            <p>Con el enlace de tu orden puedes ver cómo va el trabajo desde tu celular, sin tener que llamar.</p>
+            <dl class="about-stats">
+              <div><dt>Reparaciones al año</dt><dd>+1.500</dd></div>
+              <div><dt>Garantía</dt><dd>90 días</dd></div>
+              <div><dt>Pantallas y baterías</dt><dd>En el día</dd></div>
+            </dl>
+            <p class="demo-note">Cifras de ejemplo para esta demo.</p>
           </div>
+          <figure class="shop-photo"><img src="/fixsum-local.webp" width="1200" height="800" loading="lazy" alt="Fachada ilustrativa del taller Fixsum, con letrero azul y entrada de vidrio."><figcaption>Imagen ilustrativa del local</figcaption></figure>
         </div>
-        <figure class="shop-photo"><img src="/fixsum-local.webp" width="1200" height="800" loading="lazy" alt="Fachada ilustrativa del taller Fixsum, con letrero azul y entrada de vidrio."><figcaption>Imagen ilustrativa del local</figcaption></figure>
-        <div id="map" class="map-panel" hidden></div>
+        <ul class="values" aria-label="Cómo trabajamos">
+          <li><span class="summary-icon"><svg class="icon"><use href="#search-device"/></svg></span><h3>Diagnóstico claro</h3><p>Te decimos qué tiene tu equipo y cuánto cuesta antes de empezar.</p></li>
+          <li><span class="summary-icon"><svg class="icon"><use href="#layers"/></svg></span><h3>Repuestos a elección</h3><p>Original o alternativo: tú eliges según precio y calidad.</p></li>
+          <li><span class="summary-icon"><svg class="icon"><use href="#track-icon"/></svg></span><h3>Seguimiento en línea</h3><p>Revisa cada paso de tu orden con el enlace privado que te enviamos.</p></li>
+          <li><span class="summary-icon"><svg class="icon"><use href="#shield"/></svg></span><h3>Garantía por escrito</h3><p>Cada reparación sale con su comprobante y días de garantía.</p></li>
+        </ul>
+      </div>
+    </section>
+    <section class="site-width section location-section" id="ubicacion" aria-labelledby="location-title">
+      <div class="section-heading">
+        <p class="eyebrow"><svg class="icon"><use href="#location"/></svg> Visítanos</p>
+        <h2 id="location-title">Cómo llegar al local.</h2>
+      </div>
+      <div class="location-grid">
+        <div class="location-card">
+          <div class="location-info"><span class="summary-icon"><svg class="icon"><use href="#location"/></svg></span><div><strong>Paseo Independencia 650, Rancagua</strong><small>Región de O'Higgins · Dirección de ejemplo</small></div></div>
+          <div class="location-info"><span class="summary-icon"><svg class="icon"><use href="#clock"/></svg></span><div><strong>Lunes a viernes, 10:00 a 19:00</strong><small>Sábado, 10:00 a 14:00 · Horario de ejemplo</small></div></div>
+          <div class="location-actions">
+            <a class="site-button primary" href="https://www.google.com/maps/dir/?api=1&amp;destination=Paseo%20Independencia%20650%2C%20Rancagua%2C%20Chile" target="_blank" rel="noopener noreferrer"><svg class="icon"><use href="#route"/></svg>Cómo llegar</a>
+            <a class="site-button whatsapp-button" href="https://wa.me/56964673277" target="_blank" rel="noopener noreferrer"><svg class="icon"><use href="#whatsapp"/></svg>Escribir por WhatsApp</a>
+          </div>
+          <a class="map-link" href="https://www.google.com/maps/search/?api=1&amp;query=Paseo%20Independencia%20650%2C%20Rancagua%2C%20Chile" target="_blank" rel="noopener noreferrer">Abrir en Google Maps</a>
+        </div>
+        <div class="map-panel"><iframe title="Ubicación de ejemplo en Rancagua, Google Maps" src="https://www.google.com/maps?output=embed&amp;q=Paseo%20Independencia%20650%2C%20Rancagua%2C%20Chile" loading="lazy" referrerpolicy="no-referrer" allowfullscreen></iframe></div>
       </div>
     </section>
     <section class="site-width section demo-section" id="taller-demo" aria-labelledby="demo-title">
@@ -107,7 +146,8 @@
       </div>
     </section>
   </main>
-  <footer class="site-width site-footer"><a class="wordmark" href="#inicio"><img src="/logo.svg" width="29" height="29" alt="">Fixsum</a><span>Prototipo de servicio técnico · Rancagua, Chile</span></footer>
+  <footer class="site-width site-footer"><a class="wordmark" href="#inicio"><img src="/logo.svg" width="29" height="29" alt="">Fixsum</a><span>Prototipo de servicio técnico · Rancagua, Chile</span><a class="map-link" href="/planes">¿Tienes un taller? Conoce los planes de Fixsum</a></footer>
+  <a class="floating-whatsapp" href="https://wa.me/56964673277" target="_blank" rel="noopener noreferrer" aria-label="Escribir por WhatsApp"><svg class="icon"><use href="#whatsapp"/></svg></a>
 
   <dialog class="site-dialog" id="track-dialog" aria-labelledby="dialog-title">
     <div class="dialog-content">
