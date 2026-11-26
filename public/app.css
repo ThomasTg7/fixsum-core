@@ -390,32 +390,7 @@ body:has(.modal[open]) { overflow: hidden; }
 }
 @media (max-width: 560px) {
   :is(.inventory-filters, .sales-filters) > .grow, :is(.inventory-filters, .sales-filters) > select { flex: 1 1 100%; }
-  .table-wrap:has(table:not(.mobile-records) tr:first-child th:nth-child(5))::before {
-    content: 'Desliza para ver todas las columnas →';
-    display: block; margin: 4px 0 8px; color: var(--muted); font-size: 12px;
-  }
-  .table-wrap table:not(.mobile-records):has(tr:first-child th:nth-child(5)) { min-width: 700px; }
-  .table-wrap table:not(.mobile-records):has(tr:first-child th:nth-child(8)) { min-width: 1000px; }
   .expense-table tbody td:first-child { white-space: nowrap; }
-  .mobile-records.inventory-records td:empty { display: none; }
-  .mobile-records, .mobile-records tbody, .mobile-records tr, .mobile-records td { display: block; }
-  .mobile-records tr:first-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .mobile-records tr:not(:first-child) { padding: 12px 0; border-bottom: 1px solid var(--line); }
-  .mobile-records td { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 4px 0; border: 0; text-align: right; overflow-wrap: anywhere; }
-  .mobile-records td::before { flex: none; color: var(--muted); font-size: 12px; text-align: left; }
-  .mobile-records td:first-child { text-align: left; font-weight: 700; }
-  .mobile-records td:first-child a { min-width: 0; }
-  .inventory-records td:nth-child(2)::before { content: 'Categoría'; }
-  .inventory-records td:nth-child(3)::before { content: 'Proveedor'; }
-  .inventory-records td:nth-child(4)::before { content: 'Costo neto'; }
-  .inventory-records td:nth-child(5)::before { content: 'Precio'; }
-  .inventory-records td:nth-child(6)::before { content: 'Stock'; }
-  .sales-records td:nth-child(2)::before { content: 'Tipo / Folio SII'; }
-  .sales-records td:nth-child(3)::before { content: 'Cliente'; }
-  .sales-records td:nth-child(4)::before { content: 'Fecha'; }
-  .sales-records td:nth-child(5)::before { content: 'Estado'; }
-  .sales-records td:nth-child(6)::before { content: 'Total'; }
-  .sales-records td:nth-child(7)::before { content: 'Saldo pendiente'; }
   .hero-actions { width: 100%; }
   .hero-actions .btn { flex: 1 1 auto; }
   .dashboard-hero::after { right: -72px; }
@@ -563,6 +538,51 @@ input[data-clp] { font-variant-numeric: tabular-nums; }
 @media (max-width: 480px) {
   .intake-steps li { align-items: flex-start; flex-direction: column; gap: 4px; }
   .clock-panel > button { flex: 1 0 auto; }
+}
+/* Customer page: orders and sales as tappable records instead of narrow tables. */
+.count { display: inline-grid; place-items: center; min-width: 22px; height: 22px; margin-left: 6px; padding: 0 7px; border-radius: 99px; background: var(--surface); color: var(--muted); font-size: 12px; vertical-align: 2px; }
+.record-list { display: grid; gap: 8px; }
+.record { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--ink); transition: border-color var(--fast), background var(--fast); }
+.record:hover { border-color: var(--brand); background: var(--bg); text-decoration: none; }
+.record-main, .record-side { display: grid; gap: 3px; min-width: 0; }
+.record-main strong { overflow-wrap: anywhere; }
+.record small { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.record-side { justify-items: end; text-align: right; flex: none; }
+.contact-list { display: grid; gap: 10px; margin: 0; }
+.contact-list dt { color: var(--muted); font-size: 12px; }
+.contact-list dd { margin: 1px 0 0; overflow-wrap: anywhere; }
+
+/* Phones: tables with 4+ columns (labelled by cardTables in app.js) become cards. */
+@media (max-width: 640px) {
+  .customer-view .customer-contact { order: -1; }
+  .totals { width: 100% !important; max-width: 100%; }
+  .totals th, .totals td:first-child { white-space: normal; }
+  .totals td.right, .totals td:last-child { white-space: nowrap; }
+  .g4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .record { align-items: flex-start; }
+  .table-wrap:has(.mobile-records), .card:has(> .mobile-records) { overflow: visible; }
+  .mobile-records { min-width: 0 !important; margin-top: 4px !important; }
+  .mobile-records, .mobile-records tbody, .mobile-records thead, .mobile-records tr, .mobile-records td { display: block; width: auto !important; }
+  .mobile-records .records-head { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .mobile-records tr:not(.records-head) { margin-bottom: 8px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+  .mobile-records tr.click:hover td { background: transparent; }
+  .mobile-records tr.click:hover { border-color: var(--brand); }
+  /* Label in the left column; the cell content (text, sub-lines, buttons) stacks on the right. */
+  .mobile-records tr:not(.records-head) > :is(td, th) { display: grid; grid-template-columns: minmax(84px, 40%) minmax(0, 1fr); column-gap: 12px; justify-items: end; align-items: baseline; padding: 4px 0; border: 0; color: inherit; font-size: inherit; font-weight: inherit; white-space: normal; text-align: right; overflow-wrap: anywhere; }
+  .mobile-records tr:not(.records-head) > :is(td, th)::before { content: attr(data-label); grid-column: 1; grid-row: 1 / span 6; justify-self: start; color: var(--muted); font-size: 12px; font-weight: 400; text-align: left; }
+  .mobile-records tr:not(.records-head) > :is(td, th) > * { grid-column: 2; }
+  .mobile-records tr:not(.records-head) > :is(td, th):not([data-label]), .mobile-records tr:not(.records-head) > :is(td, th):has(> .btn) { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; }
+  .mobile-records tr:not(.records-head) > :is(td, th):not([data-label])::before, .mobile-records tr:not(.records-head) > :is(td, th):has(> .btn)::before { content: none; }
+  .mobile-records tr:not(.records-head) > :first-child { display: block; padding-bottom: 6px; text-align: left; font-size: 15px; font-weight: 700; }
+  .mobile-records tr:not(.records-head) > :first-child::before { content: none; }
+  .mobile-records tr:not(.records-head) > :first-child :is(.small, small) { font-weight: 400; }
+  .mobile-records tr:not(.records-head) > :is(td, th):empty { display: none; }
+  .mobile-records :is(td, th) :is(input, select) { max-width: 60%; }
+  .mobile-records :is(td, th) .row { flex-wrap: wrap; justify-content: flex-end; }
+  .mobile-records :is(td, th) .mono { white-space: normal; }
+  .totals :is(th, td) { border-bottom: 1px solid var(--line); }
+  .totals th { padding-left: 0; }
+  .top .actions .btn { flex: 1 1 auto; justify-content: center; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }

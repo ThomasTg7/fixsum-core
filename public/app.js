@@ -1094,12 +1094,21 @@ async function pageCustomer(el, id) {
   const c = await GET('/customers/' + id);
   if (!el.isConnected) return;
   el.innerHTML = pageTop(`${esc(c.first_name)} ${esc(c.last_name)}`, `<button class="btn" id="edit">Editar</button>${isRole('manager') ? '<button class="btn" id="credit">Saldo a favor</button>' : ''}<a class="btn primary" href="#/tickets/new?customer=${c.id}">+ Nueva orden de trabajo</a>`) + `
-  <div class="split"><div class="grid">
-    <div class="card"><h2>OT</h2>${c.tickets.length ? `<table>${c.tickets.map((t) => `<tr class="click" data-href="#/tickets/${t.id}"><td class="mono">${esc(t.number)}</td><td>${esc(t.brand)} ${esc(t.model)}<div class="small muted">${esc(t.issue)}</div></td><td>${statusPill(t.status)}</td><td>${d(t.created_at)}</td></tr>`).join('')}</table>` : '<div class="muted">Sin registros</div>'}</div>
-    <div class="card"><h2>Ventas</h2>${c.invoices.length ? `<table>${c.invoices.map((i) => `<tr class="click" data-href="#/invoices/${i.id}"><td class="mono">${esc(i.number)}</td><td>${statusPill(i.status, 'inv')}</td><td class="right">${money(i.total)}</td><td>${d(i.created_at)}</td></tr>`).join('')}</table>` : '<div class="muted">Sin registros</div>'}</div>
-  </div><div class="card"><h2>Contacto</h2><div>${esc(c.phone)}</div><div>${esc(c.email)}</div><div>${esc(c.company)}</div><div>${esc(c.address)}</div>${c.rut ? `<div>RUT: ${esc(formatRut(c.rut))}</div>` : ''}${c.giro ? `<div>Giro: ${esc(c.giro)}</div>` : ''}
+  <div class="split customer-view"><div class="grid">
+    <section class="card"><h2>Órdenes de trabajo <span class="count">${c.tickets.length}</span></h2>${c.tickets.length ? `<div class="record-list">${c.tickets.map((t) => `<a class="record" href="#/tickets/${t.id}">
+      <span class="record-main"><strong>${esc([t.brand, t.model].filter(Boolean).join(' ') || 'Equipo sin modelo')}</strong>${t.issue ? `<small>${esc(t.issue)}</small>` : ''}</span>
+      <span class="record-side">${statusPill(t.status)}<small><span class="mono">${esc(t.number)}</span> · ${d(t.created_at)}</small></span></a>`).join('')}</div>` : '<div class="muted">Sin órdenes de trabajo</div>'}</section>
+    <section class="card"><h2>Ventas <span class="count">${c.invoices.length}</span></h2>${c.invoices.length ? `<div class="record-list">${c.invoices.map((i) => `<a class="record" href="#/invoices/${i.id}">
+      <span class="record-main"><strong>${money(i.total)}</strong><small><span class="mono">${esc(i.number)}</span> · ${d(i.created_at)}</small></span>
+      <span class="record-side">${statusPill(i.status, 'inv')}</span></a>`).join('')}</div>` : '<div class="muted">Sin ventas</div>'}</section>
+  </div><aside class="card customer-contact"><h2>Contacto</h2>
+    <dl class="contact-list">${[
+      ['Teléfono', c.phone && `<a href="tel:${esc(c.phone.replace(/[^+\d]/g, ''))}">${esc(c.phone)}</a>`],
+      ['Correo', c.email && `<a href="mailto:${esc(c.email)}">${esc(c.email)}</a>`],
+      ['Empresa', esc(c.company)], ['Dirección', esc(c.address)], ['RUT', c.rut && esc(formatRut(c.rut))], ['Giro', esc(c.giro)],
+    ].filter(([, value]) => value).map(([name, value]) => `<div><dt>${name}</dt><dd>${value}</dd></div>`).join('') || '<div class="muted">Sin datos de contacto</div>'}</dl>
     <div class="hr"></div><h3>Saldo a favor</h3><div class="stat"><div class="n">${money(c.store_credit)}</div></div>
-    ${c.notes ? `<div class="hr"></div><h3>Notas</h3><div>${esc(c.notes)}</div>` : ''}<div class="small muted" style="margin-top:10px">Cliente desde ${d(c.created_at)}</div></div></div>`;
+    ${c.notes ? `<div class="hr"></div><h3>Notas</h3><div>${esc(c.notes)}</div>` : ''}<div class="small muted" style="margin-top:10px">Cliente desde ${d(c.created_at)}</div></aside></div>`;
   bindRows(el);
   $('#edit').onclick = () => editCustomer(c, () => pageCustomer(el, id));
   if (isRole('admin')) {
@@ -2117,6 +2126,33 @@ async function pageSettings(el, tab = 'store') {
   }
 
 }
+
+// Wide tables are squeezed on phones. Any table with a header row of 4+ columns
+// gets each cell labelled with its column name, so CSS can show every row as a
+// card under 640px. Tables marked data-keep-table (or totals/print) stay as is.
+function cardTables(root = document) {
+  for (const table of $$('table:not([data-cards="no"]):not(.totals):not([data-keep-table])', root)) {
+    const head = [...table.rows].find((row) => row.cells.length && [...row.cells].every((cell) => cell.tagName === 'TH'));
+    if (table.closest('.doc') || !head || head.cells.length < 4) {
+      table.dataset.cards = 'no';
+      continue;
+    }
+    const labels = [...head.cells].map((cell) => cell.textContent.trim());
+    head.classList.add('records-head');
+    table.classList.add('mobile-records');
+    // Rows can be added after the first pass, so label any cell that has no label yet.
+    for (const row of table.rows) {
+      if (row === head) continue;
+      let column = 0;
+      for (const cell of row.cells) {
+        if (cell.colSpan === 1 && labels[column] && !cell.dataset.label) cell.dataset.label = labels[column];
+        column += cell.colSpan;
+      }
+    }
+  }
+}
+// Mutation callbacks already batch each render and run before the next paint.
+new MutationObserver(() => cardTables()).observe(document.body, { childList: true, subtree: true });
 
 window.closeModal = closeModal;
 $('#toast').innerHTML = noticeMarkup();
