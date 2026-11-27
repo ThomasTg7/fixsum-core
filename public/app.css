@@ -146,8 +146,9 @@ tr.overdue td:first-child { box-shadow: inset 3px 0 var(--danger); }
 .tabs a.on { color: var(--brand); border-color: var(--brand); text-decoration: none; }
 .empty { padding: 30px; text-align: center; color: var(--muted); }
 .kanban-hint { margin: 0 0 8px; }
-.kanban { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(264px, 1fr); gap: 12px; align-items: start; overflow-x: auto; padding: 2px 2px 12px; scroll-snap-type: x proximity; scrollbar-width: thin; }
-.lane { --tone: var(--info); --tone-soft: var(--info-soft); display: flex; flex-direction: column; max-height: calc(100dvh - 230px); min-height: 160px; border: 1px solid var(--line); border-top: 3px solid var(--tone); border-radius: var(--radius); background: var(--surface); scroll-snap-align: start; transition: outline-color var(--fast), background var(--fast); }
+/* Status columns wrap two per row and the page scrolls down, never sideways. */
+.kanban { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; padding-bottom: 12px; }
+.lane { --tone: var(--info); --tone-soft: var(--info-soft); display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--line); border-top: 3px solid var(--tone); border-radius: var(--radius); background: var(--surface); transition: outline-color var(--fast), background var(--fast); }
 .lane.tone-brand { --tone: var(--brand); --tone-soft: var(--brand-soft); }
 .lane.tone-warn { --tone: var(--warn); --tone-soft: var(--warn-soft); }
 .lane.tone-ok { --tone: var(--ok); --tone-soft: var(--ok-soft); }
@@ -157,8 +158,8 @@ tr.overdue td:first-child { box-shadow: inset 3px 0 var(--danger); }
 .lane-head h3 { flex: 1; margin: 0; color: var(--ink); font-size: 13px; letter-spacing: .02em; text-transform: none; }
 .lane-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--tone); }
 .lane-count { min-width: 24px; padding: 1px 8px; border-radius: 99px; background: var(--tone-soft); color: var(--tone); font-size: 12px; font-weight: 700; text-align: center; }
-.lane-cards { display: grid; gap: 8px; padding: 0 8px 10px; overflow-y: auto; scrollbar-width: thin; }
-.lane-empty { margin: 0; padding: 18px 8px; border: 1px dashed var(--line); border-radius: 12px; color: var(--muted); font-size: 12px; text-align: center; }
+.lane-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; padding: 0 8px 10px; }
+.lane-empty { grid-column: 1 / -1; margin: 0; padding: 10px 8px; border: 1px dashed var(--line); border-radius: 12px; color: var(--muted); font-size: 12px; text-align: center; }
 .kcard { position: relative; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); box-shadow: var(--shadow); cursor: grab; transition: border-color var(--fast), transform var(--fast), opacity var(--fast); }
 .kcard:hover { border-color: var(--brand); }
 .kcard.dragging { opacity: .45; transform: rotate(1.5deg); }
@@ -178,6 +179,9 @@ tr.overdue td:first-child { box-shadow: inset 3px 0 var(--danger); }
   .kcard { cursor: default; }
   .kcard-move { display: block; }
   .kanban-hint { display: none; }
+}
+@media (max-width: 640px) {
+  .kanban { grid-template-columns: minmax(0, 1fr); }
 }
 .notes .note { padding: 9px 0; border-bottom: 1px solid var(--line); }
 .notes .note:last-child { border: 0; }
@@ -242,8 +246,6 @@ body:has(.modal[open]) { overflow: hidden; }
   .split { grid-template-columns: minmax(0, 1fr); }
   .card:has(> table) { overflow-x: auto; }
   .top .actions { width: 100%; }
-  .kanban { grid-auto-columns: minmax(250px, 84vw); margin-inline: -4px; padding-inline: 4px; }
-  .lane { max-height: none; }
   .btn, .btn.sm, .btn.icon-btn { min-height: 44px; }
   .btn.icon-btn { width: 44px; }
   :is(input, select, textarea):not([type="checkbox"], [type="radio"]) { min-height: 44px; font-size: 16px; }
