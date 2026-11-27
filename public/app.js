@@ -598,8 +598,24 @@ const bindRows = (el) => $$('tr[data-href]', el).forEach((tr) => {
 });
 
 // ------------------------------------------------------------------ tickets
+// The chosen view and filters are remembered on this device, so coming back to
+// Órdenes de trabajo (or reloading) opens the board again if that was the last view.
+const TICKET_PREFS = 'orp_ticket_prefs';
+function ticketPrefs() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(TICKET_PREFS) || '{}');
+    const legacy = localStorage.getItem('orp_ticket_view');
+    return { view: saved.view || legacy || 'list', status: saved.status || '', assigned_to: saved.assigned_to || '', open: saved.open !== false };
+  } catch { return { view: 'list', status: '', assigned_to: '', open: true }; }
+}
+function saveTicketPrefs(prefs) {
+  try { localStorage.setItem(TICKET_PREFS, JSON.stringify(prefs)); } catch { /* Storage can be disabled. */ }
+}
+
 async function pageTickets(el) {
-  let view = localStorage.getItem('orp_ticket_view') === 'kanban' ? 'kanban' : 'list';
+  const prefs = ticketPrefs();
+  const fromUrl = new URLSearchParams(location.hash.split('?')[1] || '').get('vista');
+  let view = fromUrl === 'tablero' || (!fromUrl && prefs.view === 'kanban') ? 'kanban' : 'list';
   const users = await GET('/users');
   if (!el.isConnected) return;
   el.innerHTML = pageTop('Órdenes de trabajo', `<a class="btn primary" href="#/tickets/new">${icon('plus')}Nueva orden</a>`) + `
@@ -608,45 +624,90 @@ async function pageTickets(el) {
         <div class="segmented" aria-label="Vista de órdenes"><button type="button" data-v="list" aria-pressed="${view === 'list'}">Lista</button><button type="button" data-v="kanban" aria-pressed="${view === 'kanban'}">Tablero</button></div>
       </div>
       <details class="filter-details"><summary>Filtros</summary><div class="row filter-row">
-        ${field('Estado', sel('status', [['', 'Todos los estados'], ...S.ticket_statuses], ''))}
-        ${field('Técnico', sel('assigned_to', [['', 'Todos los técnicos'], ...users.map((u) => [u.id, u.name])], ''))}
+        ${field('Estado', sel('status', [['', 'Todos los estados'], ...S.ticket_statuses], prefs.status))}
+        ${field('Técnico', sel('assigned_to', [['', 'Todos los técnicos'], ...users.map((u) => [u.id, u.name])], prefs.assigned_to))}
       </div></details>
-      <label class="check open-filter"><input type="checkbox" name="open" checked> Solo abiertas</label>
+      <label class="check open-filter"><input type="checkbox" name="open" ${prefs.open ? 'checked' : ''}> Solo abiertas</label>
     </form><div id="res" class="search-results"><div class="card" aria-hidden="true">${skeletonRows()}</div><span class="sr-only" role="status">Cargando órdenes…</span></div>`;
   const filters = $('#flt', el);
   const results = $('#res', el);
+  if (prefs.status || prefs.assigned_to) $('.filter-details', el).open = true;
+  const remember = () => {
+    const f = form(filters);
+    saveTicketPrefs({ view, status: f.status, assigned_to: f.assigned_to, open: f.open });
+    // Keep the view in the address too, so back/forward and shared links open the same view.
+    const hash = view === 'kanban' ? '#/tickets?vista=tablero' : '#/tickets';
+    if (location.hash !== hash) history.replaceState(null, '', hash);
+  };
+  remember();
   const load = resultLoader(results, () => {
     const f = form(filters);
     const qs = new URLSearchParams({ q: f.q, status: f.status, open: f.open ? '1' : '' });
     if (f.assigned_to) qs.set('assigned_to', f.assigned_to);
     return GET('/tickets?' + qs);
   }, (rows) => {
-    results.innerHTML = view === 'kanban' ? kanban(rows) : `<div class="card ticket-card">${ticketList(rows)}</div>`;
-    if (view === 'kanban') bindKanban(load);
+    results.innerHTML = view === 'kanban' ? kanban(rows, form(filters)) : `<div class="card ticket-card">${ticketList(rows)}</div>`;
+    if (view === 'kanban') bindKanban(results, load);
   });
-  filters.oninput = (e) => load(e.target.name === 'q' ? 180 : 0);
+  filters.oninput = (e) => { if (e.target.name !== 'q') remember(); load(e.target.name === 'q' ? 180 : 0); };
   filters.onsubmit = (e) => { e.preventDefault(); load(); };
   $$('[data-v]', el).forEach((b) => (b.onclick = () => {
+    if (view === b.dataset.v) return;
     view = b.dataset.v;
-    localStorage.setItem('orp_ticket_view', view);
     $$('[data-v]', el).forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    remember();
     load();
   }));
   await load();
 }
-function kanban(rows) {
-  const statuses = S.ticket_statuses.filter((s) => !S.closed_statuses.includes(s) || rows.some((r) => r.status === s));
-  return `<div class="kanban">${statuses.map((s) => { const list = rows.filter((r) => r.status === s); return `<div class="lane" data-status="${esc(s)}"><h3><span>${esc(s)}</span><span>${list.length}</span></h3>
-    ${list.map((t) => `<div class="kcard ${t.overdue ? 'overdue' : ''}" draggable="true" data-id="${t.id}"><div class="row" style="justify-content:space-between"><a class="mono" href="#/tickets/${t.id}">${esc(t.number)}</a><span class="small muted">${d(t.due_date)}</span></div>
-      <div><b>${esc([t.brand, t.model].join(' ').trim())}</b></div><div class="small muted">${esc(t.customer_name)} · ${esc((t.issue || '').slice(0, 40))}</div></div>`).join('')}</div>`; }).join('')}</div>`;
+const LANE_TONES = { Nuevo: 'brand', 'Esperando aprobación': 'warn', 'Esperando repuestos': 'warn', 'Listo para retiro': 'ok', Entregado: 'ok', Cancelado: 'muted' };
+const initials = (name) => String(name || '').trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase();
+function kanban(rows, f = {}) {
+  // Show every open status as a lane, plus closed ones only when they hold cards.
+  const statuses = f.status ? [f.status] : S.ticket_statuses.filter((s) => !S.closed_statuses.includes(s) || rows.some((r) => r.status === s));
+  const extra = [...new Set(rows.map((r) => r.status))].filter((s) => !statuses.includes(s));
+  const card = (t) => `<article class="kcard ${t.overdue ? 'overdue' : ''}" draggable="true" data-id="${t.id}" data-status="${esc(t.status)}">
+      <a class="kcard-link" href="#/tickets/${t.id}"><span class="kcard-top"><span class="mono">${esc(t.number)}</span>${t.assigned_name ? `<span class="avatar" title="${esc(t.assigned_name)}">${esc(initials(t.assigned_name))}</span>` : ''}</span>
+        <strong>${esc([t.brand, t.model].join(' ').trim() || label('device', t.device_type))}</strong>
+        ${t.issue ? `<span class="kcard-issue">${esc(t.issue)}</span>` : ''}
+        <span class="kcard-foot"><span>${icon('users')}${esc(t.customer_name || 'Sin cliente')}</span>${t.due_date ? `<span class="${t.overdue ? 'overdue-text' : ''}">${icon('clock')}${t.overdue ? 'Atrasada · ' : ''}${esc(d(t.due_date))}</span>` : ''}</span></a>
+      <label class="kcard-move"><span class="sr-only">Mover ${esc(t.number)} a</span><select data-move="${t.id}">${[...statuses, ...extra].map((s) => `<option value="${esc(s)}" ${s === t.status ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></label>
+    </article>`;
+  return `<p class="kanban-hint small muted">Arrastra una tarjeta a otra columna para cambiar su estado.</p>
+    <div class="kanban">${[...statuses, ...extra].map((s) => {
+      const list = rows.filter((r) => r.status === s);
+      return `<section class="lane tone-${LANE_TONES[s] || 'info'}" data-status="${esc(s)}" aria-label="${esc(s)}">
+        <header class="lane-head"><span class="lane-dot"></span><h3>${esc(s)}</h3><span class="lane-count">${list.length}</span></header>
+        <div class="lane-cards">${list.map(card).join('') || '<p class="lane-empty">Sin órdenes</p>'}</div></section>`;
+    }).join('')}</div>`;
 }
-function bindKanban(reload) {
-  $$('.kcard').forEach((c) => (c.ondragstart = (e) => e.dataTransfer.setData('text', c.dataset.id)));
-  $$('.lane').forEach((l) => {
-    l.ondragover = (e) => { e.preventDefault(); l.classList.add('drop'); };
-    l.ondragleave = () => l.classList.remove('drop');
-    l.ondrop = act(async (e) => { e.preventDefault(); l.classList.remove('drop'); await PUT('/tickets/' + e.dataTransfer.getData('text'), { status: l.dataset.status }); toast('Estado actualizado'); reload(); });
+function bindKanban(root, reload) {
+  const move = async (id, status) => {
+    try {
+      await PUT('/tickets/' + id, { status });
+      toast(`Estado actualizado: ${status}`);
+    } catch (error) {
+      if (error.message !== 'Sesión cerrada') toast(error.message, true);
+    }
+    await reload();
+  };
+  $$('.kcard', root).forEach((c) => {
+    c.ondragstart = (e) => { e.dataTransfer.setData('text', c.dataset.id); e.dataTransfer.effectAllowed = 'move'; c.classList.add('dragging'); };
+    c.ondragend = () => c.classList.remove('dragging');
   });
+  $$('.lane', root).forEach((l) => {
+    l.ondragover = (e) => { e.preventDefault(); l.classList.add('drop'); };
+    l.ondragleave = (e) => { if (!l.contains(e.relatedTarget)) l.classList.remove('drop'); };
+    l.ondrop = (e) => {
+      e.preventDefault();
+      l.classList.remove('drop');
+      const id = e.dataTransfer.getData('text');
+      const from = $(`.kcard[data-id="${CSS.escape(id)}"]`, root)?.dataset.status;
+      if (id && from !== l.dataset.status) move(id, l.dataset.status);
+    };
+  });
+  // Phones can't drag, so each card also has a small "move to" selector.
+  $$('[data-move]', root).forEach((s) => (s.onchange = () => move(s.dataset.move, s.value)));
 }
 
 function customerPicker(container, onPick, { canCreate = true } = {}) {
@@ -1898,46 +1959,172 @@ async function pagePO(el, id) {
 }
 
 // ------------------------------------------------------------------ appointments
+// Weekly agenda drawn as a timetable: one column per day, appointments placed
+// as blocks at their hour and sized by their length. Phones show one day at a time.
+const minutesOf = (time) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+function weekStart(value) {
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(value || '') ? new Date(value + 'T12:00') : new Date();
+  date.setDate(date.getDate() - ((date.getDay() + 6) % 7));
+  return localDate(date);
+}
+// Overlapping appointments share the column side by side.
+function agendaColumns(list) {
+  const placed = [];
+  let group = [];
+  let groupEnd = -1;
+  const flush = () => { const cols = Math.max(...group.map((g) => g.col)) + 1; group.forEach((g) => { g.cols = cols; }); group = []; };
+  for (const a of list) {
+    const start = minutesOf(a.starts_at.slice(11, 16));
+    const end = start + Math.max(15, a.minutes || 30);
+    if (group.length && start >= groupEnd) flush();
+    const taken = new Set(group.filter((g) => g.end > start).map((g) => g.col));
+    let col = 0;
+    while (taken.has(col)) col++;
+    const item = { a, start, end, col };
+    group.push(item);
+    placed.push(item);
+    groupEnd = Math.max(groupEnd, end);
+  }
+  if (group.length) flush();
+  return placed;
+}
+
 async function pageAppointments(el) {
-  const start = new Date(); start.setHours(0, 0, 0, 0);
-  const from = localDate(start);
-  const to = localDate(start, 13);
-  const rows = await GET(`/appointments?from=${from}&to=${to}`);
+  const query = new URLSearchParams(location.hash.split('?')[1] || '');
+  const monday = weekStart(query.get('semana'));
+  const days = [...Array(7)].map((_, i) => localDate(new Date(monday + 'T12:00'), i));
+  const rows = await GET(`/appointments?from=${days[0]}&to=${days[6]}`);
   if (!el.isConnected) return;
-  const days = [...Array(14)].map((_, i) => localDate(start, i));
-  el.innerHTML = pageTop('Agenda', '<button class="btn primary" id="new">+ Agendar cita</button>') + `<div class="grid g2">${days.map((day) => { const list = rows.filter((a) => a.starts_at.slice(0, 10) === day); return `<div class="card"><h3>${new Date(day + 'T12:00').toLocaleDateString('es-CL', { weekday: 'long', month: 'short', day: 'numeric' })}</h3>${list.map((a) => `<div class="note row" style="justify-content:space-between;${a.status === 'done' ? 'opacity:.55' : ''}"><div>${a.status === 'done' ? statusPill(a.status, 'appt') + ' ' : ''}<b>${esc(a.starts_at.slice(11, 16))}</b> ${esc(a.title)} ${a.source === 'ai' ? '<span class="pill brand">IA</span>' : ''}<div class="small muted">${esc(a.customer_name || '')} ${esc(a.customer_phone || '')} ${esc(a.notes)}</div></div><div class="row">${a.status === 'done' ? '' : `<button class="btn sm" data-done="${a.id}">Marcar realizada</button>`}<button class="btn sm danger" data-cx="${a.id}">✕</button></div></div>`).join('') || '<div class="muted small">—</div>'}</div>`; }).join('')}</div>`;
-  $$('[data-done]', el).forEach((b) => (b.onclick = act(async () => { await PUT('/appointments/' + b.dataset.done, { status: 'done' }); toast('Cita marcada como realizada'); pageAppointments(el); })));
-  $$('[data-cx]', el).forEach((b) => (b.onclick = act(async () => { await PUT('/appointments/' + b.dataset.cx, { status: 'cancelled' }); pageAppointments(el); })));
-  $('#new').onclick = () => {
+  const todayKey = today();
+  const selected = days.includes(query.get('dia')) ? query.get('dia') : days.includes(todayKey) ? todayKey : days[0];
+  // Default opening hours, stretched to fit any appointment outside them.
+  let firstHour = 9;
+  let lastHour = 19;
+  for (const a of rows) {
+    const start = minutesOf(a.starts_at.slice(11, 16));
+    firstHour = Math.min(firstHour, Math.floor(start / 60));
+    lastHour = Math.max(lastHour, Math.ceil((start + (a.minutes || 30)) / 60));
+  }
+  lastHour = Math.min(24, lastHour);
+  const hours = [...Array(lastHour - firstHour)].map((_, i) => firstHour + i);
+  const dayName = (day, style) => new Date(day + 'T12:00').toLocaleDateString('es-CL', style);
+  const weekLabel = `${dayName(days[0], { day: 'numeric', month: 'short' })} – ${dayName(days[6], { day: 'numeric', month: 'short', year: 'numeric' })}`;
+  const link = (params) => '#/appointments?' + new URLSearchParams(params);
+  const shift = (n) => localDate(new Date(monday + 'T12:00'), n);
+  const booked = rows.filter((a) => a.status !== 'done').length;
+  const block = ({ a, start, end, col, cols }) => {
+    // Positions are in hours times --hour, so CSS can make the hours taller on phones.
+    const top = ((start - firstHour * 60) / 60).toFixed(3);
+    const hoursLong = ((end - start) / 60).toFixed(3);
+    const endTime = `${String(Math.floor(end / 60) % 24).padStart(2, '0')}:${String(end % 60).padStart(2, '0')}`;
+    const tip = [`${a.starts_at.slice(11, 16)}–${endTime}`, a.title, a.customer_name, label('appt', a.status)].filter(Boolean).join(' · ');
+    return `<button type="button" class="agenda-block status-${esc(a.status)} ${end - start < 45 ? 'short' : ''}" data-appt="${a.id}" title="${esc(tip)}"
+      style="top:calc(var(--hour) * ${top});height:max(26px, calc(var(--hour) * ${hoursLong} - 3px));left:calc(${(col / cols) * 100}% + 3px);width:calc(${100 / cols}% - 6px)">
+      <span class="agenda-time">${esc(a.starts_at.slice(11, 16))}–${endTime}</span>
+      <strong>${esc(a.title || 'Cita')}</strong>${a.customer_name ? `<span class="agenda-who">${esc(a.customer_name)}</span>` : ''}
+      ${a.source === 'ai' ? '<span class="pill brand">IA</span>' : ''}</button>`;
+  };
+  el.innerHTML = pageTop('Agenda', '<button class="btn primary" id="new">+ Agendar cita</button>') + `
+    <section class="card agenda">
+      <header class="agenda-toolbar">
+        <div class="agenda-nav"><a class="btn icon-btn" href="${link({ semana: shift(-7) })}" aria-label="Semana anterior">${icon('back')}</a>
+          <a class="btn" href="${link({ semana: weekStart() })}">Hoy</a>
+          <a class="btn icon-btn" href="${link({ semana: shift(7) })}" aria-label="Semana siguiente">${icon('right')}</a></div>
+        <h2>${esc(weekLabel)}</h2>
+        <span class="small muted">${booked === 1 ? '1 cita pendiente' : `${booked} citas pendientes`} esta semana</span>
+      </header>
+      <nav class="agenda-days" aria-label="Días de la semana">${days.map((day) => {
+        const n = rows.filter((a) => a.starts_at.slice(0, 10) === day).length;
+        return `<a href="${link({ semana: monday, dia: day })}" class="${day === selected ? 'on' : ''} ${day === todayKey ? 'today' : ''}" ${day === selected ? 'aria-current="date"' : ''}>
+          <small>${esc(dayName(day, { weekday: 'short' }).replace('.', ''))}</small><b>${new Date(day + 'T12:00').getDate()}</b>${n ? `<i>${n}</i>` : '<i class="none"></i>'}</a>`;
+      }).join('')}</nav>
+      <div class="agenda-grid" style="--rows:${hours.length}">
+        <div class="agenda-head agenda-corner"></div>
+        ${days.map((day) => `<div class="agenda-head ${day === todayKey ? 'today' : ''} ${day === selected ? 'selected' : ''}"><small>${esc(dayName(day, { weekday: 'short' }).replace('.', ''))}</small><b>${new Date(day + 'T12:00').getDate()}</b></div>`).join('')}
+        <div class="agenda-hours">${hours.map((h) => `<span>${String(h).padStart(2, '0')}:00</span>`).join('')}</div>
+        ${days.map((day) => {
+          const list = rows.filter((a) => a.starts_at.slice(0, 10) === day);
+          const now = new Date();
+          const nowMin = now.getHours() * 60 + now.getMinutes();
+          const nowLine = day === todayKey && nowMin >= firstHour * 60 && nowMin <= lastHour * 60
+            ? `<span class="agenda-now" style="top:calc(var(--hour) * ${((nowMin - firstHour * 60) / 60).toFixed(3)})"></span>` : '';
+          return `<div class="agenda-day ${day === todayKey ? 'today' : ''} ${day === selected ? 'selected' : ''}" data-day="${day}" aria-label="${esc(dayName(day, { weekday: 'long', day: 'numeric', month: 'long' }))}">
+            ${hours.map((h) => `<button type="button" class="agenda-slot" data-slot="${day}T${String(h).padStart(2, '0')}" aria-label="Agendar el ${esc(dayName(day, { weekday: 'long', day: 'numeric' }))} a las ${h}:00"></button>`).join('')}
+            ${nowLine}${agendaColumns(list).map(block).join('')}
+            ${list.length ? '' : '<span class="agenda-free">Sin citas</span>'}</div>`;
+        }).join('')}
+      </div>
+    </section>`;
+  const reload = () => pageAppointments(el);
+  // Clicking an empty hour books there; the half hour depends on where the click lands.
+  $$('[data-slot]', el).forEach((slot) => (slot.onclick = (e) => {
+    const half = e.offsetY > slot.offsetHeight / 2 ? '30' : '00';
+    const [date, hour] = slot.dataset.slot.split('T');
+    appointmentForm({ date, time: `${hour}:${half}` }, reload);
+  }));
+  $$('[data-appt]', el).forEach((b) => (b.onclick = () => appointmentDetail(rows.find((a) => a.id === Number(b.dataset.appt)), reload)));
+  $('#new').onclick = () => appointmentForm({ date: selected < todayKey ? todayKey : selected, time: '10:00' }, reload);
+  // Start the view at the first appointment (or the start of the day) instead of the top.
+  const grid = $('.agenda-grid', el);
+  const earliest = Math.min(...$$('.agenda-block', el).map((b) => b.offsetTop));
+  if (Number.isFinite(earliest) && grid.scrollHeight > grid.clientHeight) grid.scrollTop = Math.max(0, earliest - 40);
+}
+
+function appointmentDetail(a, reload) {
+  const when = new Date(a.starts_at.slice(0, 10) + 'T12:00').toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'long' });
+  const phone = a.customer_phone ? `<a href="tel:${esc(a.customer_phone.replace(/[^+\d]/g, ''))}">${esc(a.customer_phone)}</a>` : '';
+  const m = modal(`<h2>${esc(a.title || 'Cita')}</h2>
+    <dl class="contact-list appointment-info">
+      <div><dt>Cuándo</dt><dd>${esc(when)}, ${esc(a.starts_at.slice(11, 16))} · ${dur(a.minutes)}</dd></div>
+      <div><dt>Estado</dt><dd>${statusPill(a.status, 'appt')}${a.source === 'ai' ? ' <span class="pill brand">Agendada por IA</span>' : ''}</dd></div>
+      ${a.customer_name ? `<div><dt>Cliente</dt><dd>${a.customer_id ? `<a href="#/customers/${a.customer_id}">${esc(a.customer_name)}</a>` : esc(a.customer_name)}</dd></div>` : ''}
+      ${phone ? `<div><dt>Teléfono</dt><dd>${phone}</dd></div>` : ''}
+      ${a.notes ? `<div><dt>Notas</dt><dd>${esc(a.notes)}</dd></div>` : ''}
+    </dl>
+    <div class="row form-actions-inline">
+      ${a.status === 'booked' ? '<button class="btn primary" data-set="done">Marcar realizada</button><button class="btn" data-set="no_show">No asistió</button>' : '<button class="btn" data-set="booked">Volver a agendada</button>'}
+      <button class="btn danger" data-set="cancelled">Cancelar cita</button></div>`);
+  $$('[data-set]', m).forEach((b) => (b.onclick = act(async () => {
+    const status = b.dataset.set;
+    if (status === 'cancelled' && !confirm('¿Cancelar esta cita? Dejará de aparecer en la agenda.')) return;
+    await PUT('/appointments/' + a.id, { status });
+    closeModal();
+    toast({ done: 'Cita marcada como realizada', no_show: 'Cita marcada como no asistida', cancelled: 'Cita cancelada', booked: 'Cita agendada de nuevo' }[status]);
+    reload();
+  })));
+}
+
+function appointmentForm({ date, time }, reload) {
+  {
     const m = modal(`<h2>Agendar cita</h2><form id="af">
       <details class="field" id="appointment-client"><summary>Buscar cliente existente</summary><div id="appointment-picker"></div></details>
       <div class="field" id="appointment-linked" hidden></div>
-      <div class="grid g2">${field('Fecha', inp('date', from, 'type="date" required'))}${field('Hora', inp('time', '10:00', 'type="time" required'))}${field('Nombre del cliente', inp('name', '', 'required autofocus'))}${field('Teléfono', inp('phone', '', 'type="tel" placeholder="+56 9 1234 5678"'))}${field('Minutos', inp('minutes', 30, 'type="number"'))}${field('Motivo de la cita', inp('title', '', 'required placeholder="Pantalla de iPhone 13"'))}</div>${field('Notas', '<textarea name="notes"></textarea>')}<button class="btn primary">Agendar</button></form>`);
-    const appointmentForm = $('#af', m);
+      <div class="grid g2">${field('Fecha', inp('date', date, 'type="date" required'))}${field('Hora', inp('time', time, 'type="time" required'))}${field('Nombre del cliente', inp('name', '', 'required autofocus'))}${field('Teléfono', inp('phone', '', 'type="tel" placeholder="+56 9 1234 5678"'))}${field('Minutos', inp('minutes', 30, 'type="number"'))}${field('Motivo de la cita', inp('title', '', 'required placeholder="Pantalla de iPhone 13"'))}</div>${field('Notas', '<textarea name="notes"></textarea>')}<button class="btn primary">Agendar</button></form>`);
+    const af = $('#af', m);
     const search = $('#appointment-client', m);
     const picker = $('#appointment-picker', m);
     const linked = $('#appointment-linked', m);
     let customerId = null;
     customerPicker(picker, (customer) => {
       customerId = customer.id;
-      appointmentForm.elements.name.value = [customer.first_name, customer.last_name].filter(Boolean).join(' ');
-      appointmentForm.elements.phone.value = customer.phone || '';
-      appointmentForm.elements.name.readOnly = appointmentForm.elements.phone.readOnly = true;
-      linked.innerHTML = `<div class="customer-selected"><span class="ticket-icon" aria-hidden="true">${icon('check')}</span><div><b>${esc(appointmentForm.elements.name.value)}</b><small>Cliente asociado</small></div><button class="btn sm" type="button">Cambiar</button></div>`;
+      af.elements.name.value = [customer.first_name, customer.last_name].filter(Boolean).join(' ');
+      af.elements.phone.value = customer.phone || '';
+      af.elements.name.readOnly = af.elements.phone.readOnly = true;
+      linked.innerHTML = `<div class="customer-selected"><span class="ticket-icon" aria-hidden="true">${icon('check')}</span><div><b>${esc(af.elements.name.value)}</b><small>Cliente asociado</small></div><button class="btn sm" type="button">Cambiar</button></div>`;
       linked.hidden = false;
       search.open = false;
       m.closest('dialog').dataset.dirty = '1';
       $('button', linked).onclick = () => {
         customerId = null;
-        appointmentForm.elements.name.readOnly = appointmentForm.elements.phone.readOnly = false;
+        af.elements.name.readOnly = af.elements.phone.readOnly = false;
         linked.hidden = true;
         search.open = true;
         $('#cq', picker).focus();
       };
-      appointmentForm.elements.title.focus();
+      af.elements.title.focus();
     }, { canCreate: false });
-    appointmentForm.onsubmit = act(async () => {
-      const { date, time, ...data } = form(appointmentForm);
+    af.onsubmit = act(async () => {
+      const { date, time, ...data } = form(af);
       try {
         await POST('/appointments', { ...data, customer_id: customerId, starts_at: `${date}T${time}` });
       } catch (error) {
@@ -1948,9 +2135,10 @@ async function pageAppointments(el) {
         throw error;
       }
       closeModal();
-      await pageAppointments(el);
+      toast('Cita agendada');
+      await reload();
     });
-  };
+  }
 }
 
 // ------------------------------------------------------------------ reports
