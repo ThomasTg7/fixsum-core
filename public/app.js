@@ -576,15 +576,41 @@ async function pageDashboard(el) {
       </div>
     </div>`;
 }
-function ticketList(rows) {
+// statusPicker: show a status selector beside each row (Órdenes de trabajo list)
+// so the status can be changed without opening the order.
+function ticketList(rows, { statusPicker = false } = {}) {
   if (!rows.length) return '<div class="empty">Sin órdenes de trabajo.</div>';
-  return `<ul class="ticket-list">${rows.map((t) => `<li><a class="ticket-row" href="#/tickets/${t.id}">
+  const due = (t) => t.due_date ? `<small class="${t.overdue ? 'overdue-text' : ''}">${t.overdue ? 'Atrasada · ' : 'Entrega · '}${esc(d(t.due_date))}</small>` : '';
+  const statuses = (t) => [...new Set([...S.ticket_statuses, t.status])];
+  return `<ul class="ticket-list ${statusPicker ? 'with-picker' : ''}">${rows.map((t) => `<li class="ticket-item"><a class="ticket-row" href="#/tickets/${t.id}">
     <span class="ticket-icon">${icon('work')}</span>
     <span class="ticket-main"><strong>${esc([t.brand, t.model].join(' ').trim() || label('device', t.device_type))}</strong>
       <span class="ticket-meta">${esc(t.number)} · ${esc(t.customer_name)}${t.assigned_name ? ` · ${esc(t.assigned_name)}` : ''}</span>
       ${t.issue ? `<span class="ticket-issue">${esc(t.issue)}</span>` : ''}</span>
-    <span class="ticket-status">${statusPill(t.status)}${t.due_date ? `<small class="${t.overdue ? 'overdue-text' : ''}">${t.overdue ? 'Atrasada · ' : 'Entrega · '}${esc(d(t.due_date))}</small>` : ''}</span>
-    <span class="ticket-next">${icon('right')}</span></a></li>`).join('')}</ul>`;
+    ${statusPicker ? '' : `<span class="ticket-status">${statusPill(t.status)}${due(t)}</span>`}
+    <span class="ticket-next">${icon('right')}</span></a>
+    ${statusPicker ? `<div class="ticket-quick"><label class="status-picker tone-${LANE_TONES[t.status] || 'info'}"><span class="sr-only">Estado de ${esc(t.number)}</span>
+      <select data-status-of="${t.id}" data-current="${esc(t.status)}">${statuses(t).map((s) => `<option value="${esc(s)}" ${s === t.status ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></label>${due(t)}</div>` : ''}</li>`).join('')}</ul>`;
+}
+function bindStatusPickers(root, reload) {
+  $$('[data-status-of]', root).forEach((select) => (select.onchange = async () => {
+    const status = select.value;
+    const picker = select.closest('.status-picker');
+    select.disabled = true;
+    try {
+      await PUT('/tickets/' + select.dataset.statusOf, { status });
+      select.dataset.current = status;
+      picker.className = `status-picker tone-${LANE_TONES[status] || 'info'}`;
+      toast(`Estado actualizado: ${status}`);
+      // A closed status drops out of "Solo abiertas", so refresh the list after a moment.
+      if (S.closed_statuses.includes(status)) setTimeout(reload, 900);
+    } catch (error) {
+      select.value = select.dataset.current;
+      if (error.message !== 'Sesión cerrada') toast(error.message, true);
+    } finally {
+      select.disabled = false;
+    }
+  }));
 }
 const bindRows = (el) => $$('tr[data-href]', el).forEach((tr) => {
   const cell = tr.cells[0];
@@ -646,8 +672,9 @@ async function pageTickets(el) {
     if (f.assigned_to) qs.set('assigned_to', f.assigned_to);
     return GET('/tickets?' + qs);
   }, (rows) => {
-    results.innerHTML = view === 'kanban' ? kanban(rows, form(filters)) : `<div class="card ticket-card">${ticketList(rows)}</div>`;
+    results.innerHTML = view === 'kanban' ? kanban(rows, form(filters)) : `<div class="card ticket-card">${ticketList(rows, { statusPicker: true })}</div>`;
     if (view === 'kanban') bindKanban(results, load);
+    else bindStatusPickers(results, load);
   });
   filters.oninput = (e) => { if (e.target.name !== 'q') remember(); load(e.target.name === 'q' ? 180 : 0); };
   filters.onsubmit = (e) => { e.preventDefault(); load(); };

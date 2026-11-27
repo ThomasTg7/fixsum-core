@@ -147,7 +147,7 @@ tr.overdue td:first-child { box-shadow: inset 3px 0 var(--danger); }
 .empty { padding: 30px; text-align: center; color: var(--muted); }
 .kanban-hint { margin: 0 0 8px; }
 /* Status columns wrap two per row and the page scrolls down, never sideways. */
-.kanban { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; padding-bottom: 12px; }
+.kanban { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: stretch; padding-bottom: 12px; }
 .lane { --tone: var(--info); --tone-soft: var(--info-soft); display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--line); border-top: 3px solid var(--tone); border-radius: var(--radius); background: var(--surface); transition: outline-color var(--fast), background var(--fast); }
 .lane.tone-brand { --tone: var(--brand); --tone-soft: var(--brand-soft); }
 .lane.tone-warn { --tone: var(--warn); --tone-soft: var(--warn-soft); }
@@ -159,7 +159,8 @@ tr.overdue td:first-child { box-shadow: inset 3px 0 var(--danger); }
 .lane-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--tone); }
 .lane-count { min-width: 24px; padding: 1px 8px; border-radius: 99px; background: var(--tone-soft); color: var(--tone); font-size: 12px; font-weight: 700; text-align: center; }
 .lane-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; padding: 0 8px 10px; }
-.lane-empty { grid-column: 1 / -1; margin: 0; padding: 10px 8px; border: 1px dashed var(--line); border-radius: 12px; color: var(--muted); font-size: 12px; text-align: center; }
+/* As tall as one card, so an empty status keeps the same height as one with an order. */
+.lane-empty { grid-column: 1 / -1; display: grid; place-items: center; min-height: 130px; margin: 0; padding: 10px 8px; border: 1px dashed var(--line); border-radius: 12px; color: var(--muted); font-size: 12px; text-align: center; }
 .kcard { position: relative; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); box-shadow: var(--shadow); cursor: grab; transition: border-color var(--fast), transform var(--fast), opacity var(--fast); }
 .kcard:hover { border-color: var(--brand); }
 .kcard.dragging { opacity: .45; transform: rotate(1.5deg); }
@@ -178,6 +179,7 @@ tr.overdue td:first-child { box-shadow: inset 3px 0 var(--danger); }
 @media (hover: none) {
   .kcard { cursor: default; }
   .kcard-move { display: block; }
+  .lane-empty { min-height: 177px; }
   .kanban-hint { display: none; }
 }
 @media (max-width: 640px) {
@@ -296,6 +298,26 @@ body:has(.modal[open]) { overflow: hidden; }
 .ticket-status { justify-items: end; }
 .ticket-status small.overdue-text, .kcard-foot .overdue-text { color: var(--danger); font-weight: 600; }
 .ticket-next { color: var(--muted); }
+/* Órdenes de trabajo list: the row links to the order, the status selector sits beside it. */
+.with-picker .ticket-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 14px; border-radius: 10px; transition: background var(--fast); }
+.with-picker .ticket-item:hover { background: var(--surface); }
+.with-picker .ticket-row { grid-template-columns: auto minmax(0, 1fr) auto; }
+.with-picker .ticket-row:hover { background: transparent; }
+.with-picker .ticket-next { order: 3; }
+.ticket-quick { display: grid; justify-items: end; gap: 4px; padding-right: 6px; }
+.ticket-quick small { color: var(--muted); font-size: 12px; }
+.status-picker { --tone: var(--info); --tone-soft: var(--info-soft); display: block; }
+.status-picker.tone-brand { --tone: var(--brand); --tone-soft: var(--brand-soft); }
+.status-picker.tone-warn { --tone: var(--warn); --tone-soft: var(--warn-soft); }
+.status-picker.tone-ok { --tone: var(--ok); --tone-soft: var(--ok-soft); }
+.status-picker.tone-muted { --tone: var(--muted); --tone-soft: var(--bg); }
+.status-picker select { width: auto; min-width: 168px; min-height: 38px; padding: 6px 34px 6px 14px; border: 1px solid color-mix(in srgb, var(--tone) 35%, transparent); border-radius: 99px; background: var(--tone-soft) no-repeat right 12px center / 14px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23574d69' stroke-width='1.6'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E"); color: var(--tone); font-size: 13px; font-weight: 700; cursor: pointer; appearance: none; -webkit-appearance: none; }
+.status-picker select:hover { border-color: var(--tone); }
+.status-picker select { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The custom chevron already shows; hide the one base-select adds. */
+.status-picker select::picker-icon { display: none; }
+.status-picker select:disabled { opacity: .6; cursor: progress; }
+.status-picker select option { color: var(--ink); background: var(--panel); font-weight: 500; }
 .ticket-next .icon { width: 17px; height: 17px; }
 .activity-row { display: flex; align-items: start; gap: 9px; justify-content: space-between; padding: 8px 0; }
 .activity-row + .activity-row { border-top: 1px solid var(--line); }
@@ -431,6 +453,11 @@ body:has(.modal[open]) { overflow: hidden; }
   .ticket-next { grid-column: 3; grid-row: 1; }
   .ticket-status .pill { white-space: normal; }
   .ticket-issue { display: none; }
+  .with-picker .ticket-item { grid-template-columns: minmax(0, 1fr); padding-bottom: 10px; }
+  .with-picker .ticket-row { padding-bottom: 4px; }
+  .ticket-quick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 0 3px 0 45px; }
+  .status-picker { flex: 1 1 100%; }
+  .status-picker select { width: 100%; min-height: 44px; }
   .filters-top { grid-template-columns: minmax(0, 1fr); }
   .filters-top .segmented button { flex: 1; }
   .customer-search { grid-template-columns: minmax(0, 1fr); }
