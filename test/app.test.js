@@ -2068,3 +2068,125 @@ test('demo: una segunda instancia conserva el taller, el acceso y el seguimiento
     })().catch(error => { console.error(error); process.exitCode = 1; });
   `], { stdio: 'inherit' });
 });
+
+test('impuestos: tasas legales por año, PPM actualizado, crédito de IVA, factura de compra y folio de la venta', () => {
+  require('node:child_process').execFileSync(process.execPath, ['--no-warnings', '-e', `
+    const assert = require('node:assert/strict');
+    const db = require('./src/db');
+    db.setDriver(require('./src/drivers/node').nodeDriver(':memory:'));
+    db.migrate();
+    const S = require('./src/services');
+    const F = require('./src/finance');
+    const L = require('./src/fiscal-ledger');
+    const P = require('./src/fiscal-parameters');
+    const actor = require('./src/auth').saveUser({ name:'Encargada', email:'tasas@example.invalid', password:'ficticia-012345', role:'admin' });
+    const tech = { id: actor.id, name: 'Técnico', role: 'tech' };
+    const rejects = (fn, status) => assert.throws(fn, (e) => e.status === status);
+
+    // Leyes 21.755 y 21.850: la tasa no depende de una elección y cambia por año comercial.
+    for (const year of ['2026','2027','2028','2029']) {
+      P.save(year, { regime:'14D3', ppm_bracket:'hasta_50000', reduced_idpc:false, source:'Ficticio' }, actor);
+    }
+    assert.deepEqual(['2026','2027','2028','2029'].map((y) => P.incomeParameters(y + '-06').idpc_rate), [12.5, 12.5, 15, 23]);
+    assert.deepEqual(['2026-12','2027-12','2028-01','2029-01'].map((p) => P.incomeParameters(p).ppm_rate), [0.125, 0.125, 0.25, 0.23]);
+    assert.deepEqual([2026, 2027, 2028, 2029, 2035].map((y) => P.legalIdpcRate('14A', y)), [27, 25.5, 24, 23, 23]);
+    assert.deepEqual(['2027-01','2029-01'].map((p) => P.legalPpmRate('14D3', 'sobre_50000', p)), [0.25, 0.5]);
+    assert.match(F.taxYear('2028').nota_regimen, /15%/);
+
+    // Cada PPM se actualiza con el factor del mes en que se pagó; diciembre y enero siguiente no se actualizan.
+    L.movement({ kind:'ppm_pagado', date:'2026-03-20', tax_period:'2026-02', amount:100000, reference:'F29 febrero' }, actor);
+    L.movement({ kind:'ppm_pagado', date:'2026-05-12', tax_period:'2026-04', amount:50000, reference:'F29 abril' }, actor);
+    L.movement({ kind:'ppm_pagado', date:'2027-01-12', tax_period:'2026-12', amount:10000, reference:'F29 diciembre' }, actor);
+    let annual = F.taxYear('2026');
+    assert.equal(annual.ppm_pagado, 160000);
+    assert.equal(annual.ppm_actualizado, null);
+    assert.equal(annual.saldo_estimado, null);
+    assert.match(annual.pendientes.join(' '), /2026-03, 2026-05/);
+    P.save('2026', { regime:'14D3', ppm_bracket:'hasta_50000', source:'Tabla SII ficticia', ppm_factors:{ '03':1.025, '05':1.012 } }, actor);
+    P.save('2026', { regime:'14D3', ppm_bracket:'hasta_50000', source:'Sin cambio de factores' }, actor);
+    annual = F.taxYear('2026');
+    assert.equal(annual.ppm_actualizado, 102500 + 50600 + 10000);
+    assert.equal(annual.saldo_estimado, annual.idpc - annual.ppm_actualizado);
+    assert.throws(() => P.save('2026', { regime:'14D3', source:'x', ppm_factors:{ '12':1.01 } }, actor));
+
+    // El crédito se usa en el mes elegido (hasta dos meses después) y solo por la parte recuperable.
+    const doc = (data) => L.document({ direction:'compra', type:'factura', issuer_rut:'12.345.678-5', reconciled:true, ...data }, actor);
+    doc({ folio:'501', date:'2026-03-28', iva:19000, credit_period:'2026-04' });
+    doc({ folio:'502', date:'2026-03-10', iva:19000, iva_recoverable:10000 });
+    assert.throws(() => doc({ folio:'503', date:'2026-03-10', iva:19000, credit_period:'2026-06' }));
+    assert.throws(() => doc({ folio:'504', date:'2026-03-10', iva:19000, iva_recoverable:19001 }));
+    assert.deepEqual([F.taxMonth('2026-03').iva_credito, F.taxMonth('2026-03').iva_sin_credito, F.taxMonth('2026-04').iva_credito], [10000, 9000, 19000]);
+
+    // La factura de compra la emite el taller: identifica al vendedor y su IVA queda retenido.
+    assert.throws(() => doc({ type:'factura_compra', issuer_rut:'76.086.428-5', folio:'1', date:'2026-05-03', iva:19000 }));
+    doc({ type:'factura_compra', issuer_rut:'76.086.428-5', counterparty_rut:'11.111.111-1', folio:'1', date:'2026-05-03', iva:19000 });
+    assert.deepEqual([F.taxMonth('2026-05').iva_retenido, F.taxMonth('2026-05').iva_credito], [19000, 19000]);
+    assert.throws(() => F.saveExpense({ date:'2026-05-03', doc_type:'factura_compra_sin_iva', total:80000, folio:'2' }, actor), /RUT del vendedor/);
+
+    // El folio de la venta es numérico, único por tipo y coincide con el documento tributario.
+    const lines = [{ description:'Cambio de batería', unit_price:29990 }];
+    rejects(() => S.createInvoice({ lines, folio:'B-12' }, actor), 400);
+    const first = S.createInvoice({ lines, folio:'123' }, actor);
+    rejects(() => S.createInvoice({ lines, folio:'0123' }, actor), 409);
+    const second = S.createInvoice({ lines }, tech);
+    rejects(() => L.document({ direction:'venta', type:'factura', issuer_rut:'76.086.428-5', folio:'900', date:'2026-12-01', iva:4788, invoice_id:second.id }, actor), 409);
+    rejects(() => L.document({ direction:'venta', type:'boleta', issuer_rut:'76.086.428-5', folio:'901', date:'2026-12-01', iva:4788, invoice_id:first.id }, actor), 409);
+    L.document({ direction:'venta', type:'boleta', issuer_rut:'76.086.428-5', folio:'900', date:'2026-12-01', iva:4788, invoice_id:second.id }, actor);
+    assert.equal(S.getInvoice(second.id).folio, '900');
+    rejects(() => S.setInvoiceFolio(second.id, '901', actor), 409);
+    const third = S.createInvoice({ lines }, tech);
+    assert.equal(S.setInvoiceFolio(third.id, '950', tech).folio, '950');
+    rejects(() => S.setInvoiceFolio(third.id, '951', tech), 403);
+    assert.equal(S.setInvoiceFolio(third.id, '951', actor).folio, '951');
+
+    // La reimpresión conserva los datos del cliente y del taller del día de la venta.
+    S.updateSettings({ store_rut:'76.086.428-5', store_address:'Calle Original 1' });
+    const customer = S.saveCustomer({ first_name:'Empresa', company:'Empresa SpA', rut:'22.222.222-2', giro:'Comercio', address:'Dirección A' }, null, actor);
+    const sale = S.createInvoice({ doc_type:'factura', customer_id:customer.id, lines }, actor);
+    S.saveCustomer({ rut:'9.876.543-3', address:'Dirección B' }, customer.id, actor);
+    S.updateSettings({ store_address:'Calle Nueva 2' });
+    const reprint = S.getInvoice(sale.id);
+    assert.deepEqual([reprint.customer_rut, reprint.customer_address, reprint.issuer.store_address], ['22222222-2', 'Dirección A', 'Calle Original 1']);
+    assert.equal(reprint.issued_snapshot, undefined);
+  `], { stdio: 'inherit' });
+});
+
+test('impuestos: los pagos de honorarios y sueldos se vinculan a su registro y no superan su monto', () => {
+  require('node:child_process').execFileSync(process.execPath, ['--no-warnings', '-e', `
+    const assert = require('node:assert/strict');
+    const db = require('./src/db');
+    db.setDriver(require('./src/drivers/node').nodeDriver(':memory:'));
+    db.migrate();
+    const F = require('./src/finance');
+    const L = require('./src/fiscal-ledger');
+    const P = require('./src/fiscal-parameters');
+    const actor = require('./src/auth').saveUser({ name:'Administradora', email:'pagos@example.invalid', password:'ficticia-012345', role:'admin' });
+    P.save('2026', { regime:'14D3', ppm_bracket:'hasta_50000', source:'Ficticio' }, actor);
+    const pay = (data) => L.movement({ date:'2026-07-10', ...data }, actor);
+
+    // Boleta de $100.000 con retención del receptor de 15,25%: líquido $84.750.
+    const fee = F.saveHonorario({ date:'2026-07-01', provider_name:'Técnica externa', gross:100000 }, actor);
+    assert.equal(fee.net_paid, 84750);
+    assert.throws(() => pay({ kind:'pago_honorario', amount:84750, reference:'sin vínculo' }), /registro asociado/);
+    pay({ kind:'pago_honorario', amount:50000, honorario_id:fee.id, reference:'transferencia 1' });
+    assert.throws(() => pay({ kind:'pago_honorario', amount:34751, honorario_id:fee.id, reference:'transferencia 2' }), /líquido/);
+    pay({ kind:'pago_honorario', amount:34750, honorario_id:fee.id, reference:'transferencia 2' });
+    // El egreso de la base suma el bruto completo: líquido pagado más la retención que se entera en el F29.
+    assert.equal(F.taxMonth('2026-07').renta.pagados, 100000);
+    assert.equal(F.listHonorarios().find((h) => h.id === fee.id).paid, 84750);
+    assert.throws(() => F.saveHonorario({ gross:90000 }, actor, fee.id), /pagos registrados/);
+    assert.throws(() => F.deleteHonorario(fee.id, actor), /pagos registrados/);
+
+    const salary = F.savePayroll({ period:'2026-07', employee_name:'Ayudante', mode:'simple', employer_cost:700000 }, actor);
+    assert.throws(() => pay({ kind:'pago_sueldo', amount:1000, reference:'sueldo sin vínculo' }), /registro asociado/);
+    assert.throws(() => pay({ kind:'pago_sueldo', amount:1000, honorario_id:fee.id, payroll_id:salary.id, reference:'mezcla' }), /registro asociado/);
+    pay({ kind:'pago_sueldo', amount:600000, payroll_id:salary.id, reference:'líquido julio' });
+    assert.throws(() => pay({ kind:'pago_sueldo', amount:100001, payroll_id:salary.id, reference:'cotizaciones julio' }), /costo empresa/);
+    pay({ kind:'pago_sueldo', amount:100000, payroll_id:salary.id, reference:'cotizaciones julio' });
+    assert.equal(F.taxMonth('2026-07').renta.pagados, 800000);
+    assert.equal(F.listPayroll({ period:'2026-07' })[0].paid, 700000);
+    assert.throws(() => F.savePayroll({ employer_cost:650000 }, actor, salary.id), /pagos registrados/);
+    assert.throws(() => F.deletePayroll(salary.id, actor), /pagos registrados/);
+    assert.throws(() => pay({ kind:'pago_sueldo', amount:1, payroll_id:9999, reference:'inexistente' }), /no encontrado/);
+  `], { stdio: 'inherit' });
+});

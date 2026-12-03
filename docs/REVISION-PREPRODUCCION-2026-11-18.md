@@ -66,6 +66,24 @@ En honorarios, $100.000 brutos con retención del receptor dan $15.250 retenidos
 
 Al anular, el stock se repone desde la salida original y el desglose de caja conserva el cobro por el medio utilizado. Las devoluciones aparecen en la fecha y por el medio registrado, con respaldo y vínculo a la venta.
 
+**Avance del 3 de diciembre de 2026 · Impuestos.** Se corrigieron los hallazgos de prioridad alta de la tabla de impuestos:
+
+- Las tasas de IDPC y PPM se aplican por año comercial según las Leyes 21.755 y 21.850, sin preguntar por la rebaja.
+- Los PPM se actualizan con el factor del SII del mes de pago. Si falta algún factor, el saldo anual queda pendiente.
+- Cada compra guarda el mes en que se usa el crédito y la parte recuperable de su IVA.
+- Existe la factura de compra, con el RUT del vendedor y el IVA retenido aparte.
+- El folio de una venta es numérico y único, y coincide con su documento tributario.
+- El comprobante reimpreso conserva los datos del día de la venta.
+- La UF acepta decimales.
+
+Además, cada pago de honorario o sueldo se vincula con su registro, con tope en el líquido o en el costo empresa. La base de renta cuenta la parte proporcional del bruto del honorario. Las pruebas «impuestos: tasas legales por año…» e «impuestos: los pagos de honorarios y sueldos…» cubren estos casos y pasaron las 57 pruebas en Node. La suite contra Wrangler local quedó bloqueada porque el Worker no recibió `SETUP_CODE` desde `.dev.vars`. El Worker sí aplicó la migración nueva sobre SQLite de Durable Object.
+
+Siguen pendientes de este grupo:
+
+- Definir el tratamiento de anticipos y abonos en la base de renta.
+- Enlazar las unidades y series de los equipos usados.
+- Revisar con el contador los factores y tasas cargados.
+
 | Etapa y responsable propuesto | Trabajo y criterio de aceptación |
 |---|---|
 | 1. Candidato reproducible · desarrollo | Preparar un commit de lanzamiento que incluya los módulos hoy sin seguimiento. Instalar desde un clon limpio con lockfile. Repetir HTTP, MCP y las regresiones anteriores en Node y Wrangler con datos ficticios. Construir la imagen desde ese mismo commit. Registrar versión, resultado y pasos de reversión. |

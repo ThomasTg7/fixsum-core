@@ -215,7 +215,7 @@ async function pageHonorarios(el, month, nav, hash) {
       <thead><tr><th>Fecha</th><th>Prestador</th><th>Folio</th><th class="right">Bruto</th><th class="right">Retención</th><th class="right">Líquido</th><th>Acciones</th></tr></thead>
       <tbody>${rows.map((h) => `<tr><td>${d(h.date)}</td><td>${esc(h.provider_name)}${h.description ? `<div class="small muted">${esc(h.description)}</div>` : ''}</td>
         <td>${esc(h.folio || '-')}</td><td class="right">${money(h.gross)}</td><td class="right">${h.retention_mode === 'emisor' ? `<span class="small muted">PPM del prestador ${money(h.provider_ppm)}</span>` : `${money(h.retention)} <span class="small muted">(${esc(h.retention_rate.toLocaleString('es-CL'))}%)</span>`}</td>
-        <td class="right">${money(h.net_paid)}</td><td><div class="row"><button class="btn sm" data-edit-honorario="${h.id}">Editar</button>
+        <td class="right">${money(h.net_paid)}<div class="small muted">${paidLabel(h.paid, h.net_paid)} · N.º ${h.id}</div></td><td><div class="row"><button class="btn sm" data-edit-honorario="${h.id}">Editar</button>
         <button class="btn sm danger" data-delete-honorario="${h.id}">Eliminar</button></div></td></tr>`).join('')}</tbody>
       <tfoot><tr><th colspan="3" scope="row">Totales del mes</th><td class="right">${money(totals.gross)}</td><td class="right">${money(totals.retention)}</td><td class="right">${money(totals.net)}</td><td></td></tr></tfoot>
     </table></div>` : '<div class="empty">Aún no hay honorarios este mes.</div>'}
@@ -299,7 +299,7 @@ async function pagePayroll(el, month, nav, hash) {
       <thead><tr><th>Trabajador</th><th>Modo</th><th class="right">Imponible</th><th class="right">Costo empresa</th><th class="right">Impuesto único</th><th>Acciones</th></tr></thead>
       <tbody>${rows.map((row) => `<tr><td>${esc(row.employee_name)}${row.employee_rut ? `<div class="small muted">${esc(formatRut(row.employee_rut))}</div>` : ''}</td>
         <td>${esc(PAYROLL_MODES[row.mode])}</td><td class="right">${row.mode === 'avanzado' ? money(row.gross_salary) : '—'}</td>
-        <td class="right">${money(row.employer_cost)}</td><td class="right">${money(row.impuesto_unico)}</td>
+        <td class="right">${money(row.employer_cost)}<div class="small muted">${paidLabel(row.paid, row.employer_cost)} · N.º ${row.id}</div></td><td class="right">${money(row.impuesto_unico)}</td>
         <td><div class="row"><button class="btn sm" data-edit-payroll="${row.id}">Editar</button>
         <button class="btn sm danger" data-delete-payroll="${row.id}">Eliminar</button></div></td></tr>`).join('')}</tbody>
       <tfoot><tr><th colspan="3" scope="row">Totales del mes</th><td class="right">${money(totalCost)}</td><td class="right">${money(totalTax)}</td><td></td></tr></tfoot>
@@ -414,6 +414,10 @@ function editPayroll(row, month, reload) {
   });
 }
 
+const PPM_MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre']
+  .map((name, i) => [String(i + 1).padStart(2, '0'), name[0].toUpperCase() + name.slice(1)]);
+// Payments are registered in Impuestos → Conciliación with the record number shown here.
+const paidLabel = (paid, total) => !paid ? 'Sin pagos registrados' : paid >= total ? 'Pagado' : `Pagado ${money(paid)}`;
 const TAX_REGIMES = {
   '14D3': 'Pro Pyme General (14 D N°3)',
   '14D8': 'Pro Pyme Transparente (14 D N°8)',
@@ -437,16 +441,26 @@ function pageTaxSettings(el) {
       <div class="grid g2">${period.length === 4 ? `
         ${financeField('Régimen', sel('regime', [['', 'Selecciona'], ...Object.entries(TAX_REGIMES)], p?.regime || ''))}
         ${financeField('Tramo de PPM', sel('ppm_bracket', [['', 'Pendiente'], ['inicio', 'Inicio de actividades'], ['hasta_50000', 'Hasta 50.000 UF'], ['sobre_50000', 'Más de 50.000 UF']], p?.ppm_bracket || ''))}
-        ${financeField('Cumple requisitos de IDPC reducido', sel('reduced_idpc', [['', 'Pendiente o no aplica'], ['yes', 'Sí'], ['no', 'No']], p?.reduced_idpc == null ? '' : p.reduced_idpc ? 'yes' : 'no'))}
-        ${numeric('ppm_rate', 'Tasa especial de PPM (%)', 'max="100"')}${numeric('idpc_rate', 'Tasa especial de IDPC (%)', 'max="100"')}` : `
-        ${numeric('uf_value', 'Valor de la UF', 'required')}${numeric('tope_imponible_uf', 'Tope imponible (UF)', 'required')}
+        ${numeric('ppm_rate', 'Tasa especial de PPM (%)', 'max="100"')}${numeric('idpc_rate', 'Tasa especial de IDPC (%)', 'max="100"')}
+        <p class="small muted" style="grid-column:1/-1">Deja vacías las tasas especiales para usar la tasa legal del año. Pro Pyme General: 12,5% de 2025 a 2027, 15% en 2028 y 23% desde 2029. Régimen General: 27% en 2026, 25,5% en 2027, 24% en 2028 y 23% desde 2029.</p>
+        <fieldset style="grid-column:1/-1"><legend>Factores de actualización de PPM (SII)</legend>
+          <p class="small muted">Copia de la tabla del SII el factor de cada mes en que pagaste PPM. Los pagos de diciembre no se actualizan.</p>
+          <div class="grid g4">${PPM_MONTHS.map(([m, name]) => financeField(name, inp('ppm_factor_' + m, p?.ppm_factors?.[m] ?? '', 'type="number" step="0.001" min="0.5" max="2" placeholder="1,000"'))).join('')}</div>
+        </fieldset>` : `
+        ${financeField('Valor de la UF', inp('uf_value', p?.uf_value ?? '', 'required inputmode="decimal" data-decimal placeholder="40.845,32"'))}${numeric('tope_imponible_uf', 'Tope imponible (UF)', 'required')}
         ${numeric('tope_cesantia_uf', 'Tope de cesantía (UF)', 'required')}${numeric('mutual_adicional', 'Mutual adicional (%)', 'max="100"')}
         ${numeric('sis', 'SIS respaldado cuando corresponde (%)', 'max="100"')}`}
         ${financeField('Fuente o respaldo', inp('source', p?.source, 'required'))}</div>
       <button class="btn primary">Confirmar parámetros</button></form>`;
     $('#save-fiscal-period', target).onsubmit = act(async (e) => {
       const values = form(e.target);
-      if (values.reduced_idpc) values.reduced_idpc = values.reduced_idpc === 'yes';
+      if (period.length === 4) {
+        values.ppm_factors = {};
+        for (const [m] of PPM_MONTHS) {
+          values.ppm_factors[m] = values['ppm_factor_' + m];
+          Reflect.deleteProperty(values, 'ppm_factor_' + m);
+        }
+      } else if (!Number.isFinite(values.uf_value)) throw new Error('Ingresa la UF con sus decimales, por ejemplo 40.845,32');
       await PUT(path, values);
       toast('Parámetros guardados');
     });
@@ -478,6 +492,7 @@ async function pageImpuestos(el) {
     ['IVA débito total', month.iva_debito],
     ['IVA crédito', month.iva_credito],
     ['IVA de compras sin crédito (informativo)', month.iva_sin_credito],
+    ['IVA retenido en facturas de compra', month.iva_retenido],
     ['Remanente anterior', month.remanente_anterior],
     ['Reajuste del remanente', month.reajuste_remanente],
     ['IVA a pagar', month.iva_a_pagar],
@@ -493,6 +508,7 @@ async function pageImpuestos(el) {
     ...(!transparent ? [['Impuesto de Primera Categoría (IDPC) estimado', annual.idpc]] : []),
     ['Pagos Provisionales Mensuales (PPM) estimados del año', annual.ppm_acumulado],
     ['Pagos Provisionales Mensuales (PPM) pagados y registrados', annual.ppm_pagado],
+    ['PPM actualizados para imputar al impuesto anual', annual.ppm_actualizado],
     ...(annual.regime === '14D3' ? [['Saldo de renta anual estimado', annual.saldo_estimado, true]] : []),
   ];
 
@@ -524,8 +540,9 @@ async function pageImpuestos(el) {
           <td class="right">${taxValue(m.retencion_honorarios)}</td><td class="right">${taxValue(m.impuesto_unico)}</td></tr>`).join('')}</tbody>
       </table></div>
       <div class="hr"></div><h3>${esc(TAX_REGIMES[annual.regime] || 'Régimen tributario por confirmar')}</h3>${taxAmounts(income)}
+      ${annual.pendientes?.length ? `<ul>${annual.pendientes.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}
+      <p class="small muted">${esc(annual.nota_regimen)}</p>
       <p class="small muted">Los PPM son anticipos del impuesto a la renta. El monto pagado muestra lo que registraste en Fixsum. Cuando falten antecedentes, la estimación aparecerá como pendiente.</p>
-      ${transparent ? `<p class="small muted">${esc(annual.nota_regimen)}</p>` : ''}
     </section>
   </div>`;
   $('#tax-month', el).onchange = (e) => {
@@ -565,16 +582,21 @@ async function taxLedgerModal(period, reload) {
     ${financeField('Tipo', sel('kind', [['pago_proveedor', 'Pago a proveedor'], ['devolucion_venta', 'Devolución de venta'], ['ppm_pagado', 'PPM pagado'], ['pago_honorario', 'Pago de honorario'], ['pago_sueldo', 'Pago de sueldo'], ['iva_remanente', 'Remanente reajustado confirmado'], ['utm', 'UTM vigente'], ['ajuste_base', 'Ajuste de base respaldado']]))}
     ${financeField('Fecha', inp('date', financeInitialDate(period), 'type="date" required'))}${financeField('Monto', inp('amount', '', 'type="number" step="1" required'))}
     ${financeField('Mes del F29 (solo PPM pagado)', inp('tax_period', '', 'type="month"'))}
-    ${financeField('ID del gasto (pago a proveedor)', inp('expense_id', '', 'type="number" min="1"'))}${financeField('ID de la venta (devolución)', inp('invoice_id', '', 'type="number" min="1"'))}
+    ${financeField('ID del gasto (pago a proveedor)', inp('expense_id', '', 'type="number" min="1"'))}
+    <div data-fee-link hidden>${financeField('N.º del honorario', inp('honorario_id', '', 'type="number" min="1"'))}</div>
+    <div data-salary-link hidden>${financeField('N.º del sueldo', inp('payroll_id', '', 'type="number" min="1"'))}</div>${financeField('ID de la venta (devolución)', inp('invoice_id', '', 'type="number" min="1"'))}
     <div id="refund-method" hidden>${financeField('Medio de devolución', sel('payment_method', [['', 'Selecciona un medio'], ...PAY_METHODS, ['unknown', 'Sin medio registrado']]))}</div>
     ${financeField('Referencia del respaldo', inp('reference', '', 'required'))}<button class="btn primary">Registrar movimiento</button></form>
-    <ul>${movements.map((m) => `<li>#${m.id} · ${esc(m.date)} · ${esc(m.kind.replaceAll('_', ' '))} · ${money(m.amount)}${m.kind === 'devolucion_venta' ? ` · ${m.payment_method ? esc(label('pay', m.payment_method)) : 'Sin medio registrado'} · <a href="#/invoices/${esc(m.invoice_id)}">Ver venta</a>` : ''}</li>`).join('')}</ul>
+    <ul>${movements.map((m) => `<li>#${m.id} · ${esc(m.date)} · ${esc(m.kind.replaceAll('_', ' '))} · ${money(m.amount)}${m.honorario_id ? ` · honorario N.º ${esc(m.honorario_id)}` : ''}${m.payroll_id ? ` · sueldo N.º ${esc(m.payroll_id)}` : ''}${m.kind === 'devolucion_venta' ? ` · ${m.payment_method ? esc(label('pay', m.payment_method)) : 'Sin medio registrado'} · <a href="#/invoices/${esc(m.invoice_id)}">Ver venta</a>` : ''}</li>`).join('')}</ul>
     <h3>Documentos externos</h3><form id="fiscal-document" class="grid g2">
     ${financeField('Operación', sel('direction', [['venta', 'Venta'], ['compra', 'Compra']]))}
-    ${financeField('Documento', sel('type', [['boleta', 'Boleta'], ['factura', 'Factura'], ['boleta_exenta', 'Boleta exenta'], ['factura_exenta', 'Factura exenta'], ['nota_credito', 'Nota de crédito'], ['nota_debito', 'Nota de débito']]))}
+    ${financeField('Documento', sel('type', [['boleta', 'Boleta'], ['factura', 'Factura'], ['boleta_exenta', 'Boleta exenta'], ['factura_exenta', 'Factura exenta'], ['factura_compra', 'Factura de compra (la emite el taller)'], ['nota_credito', 'Nota de crédito'], ['nota_debito', 'Nota de débito']]))}
     ${financeField('Fecha del documento', inp('date', financeInitialDate(period), 'type="date" required'))}${financeField('RUT del emisor', inp('issuer_rut', S.store_rut, 'required'))}
     ${financeField('Folio', inp('folio', '', 'required inputmode="numeric"'))}${financeField('IVA del documento', inp('iva', 0, 'type="number" step="1" min="0" required'))}
     ${financeField('ID del documento original (notas)', inp('reference_id', '', 'type="number" min="1"'))}
+    <div data-seller>${financeField('RUT del vendedor (factura de compra)', inp('counterparty_rut', ''))}</div>
+    <div data-purchase-only>${financeField('Mes en que usas el crédito', inp('credit_period', '', 'type="month"'))}</div>
+    <div data-purchase-only>${financeField('IVA recuperable (uso común o sin derecho)', inp('iva_recoverable', '', 'type="number" step="1" min="0" placeholder="Todo el IVA"'))}</div>
     ${financeField('ID de la venta interna', inp('invoice_id', '', 'type="number" min="1"'))}${financeField('ID del gasto interno', inp('expense_id', '', 'type="number" min="1"'))}
     <label><input type="checkbox" name="reconciled"> Conciliado con el RCV</label><button class="btn primary">Registrar documento</button></form>
     <ul>${documents.map((d) => `<li>#${d.id} · ${esc(d.date)} · ${esc(d.type.replaceAll('_', ' '))} · folio ${esc(d.folio)} · ${d.reconciled ? 'Conciliado' : `<button class="btn sm" data-reconcile="${d.id}">Confirmar conciliación</button>`}</li>`).join('')}</ul>
@@ -585,6 +607,12 @@ async function taxLedgerModal(period, reload) {
   const refundMethod = movement.elements.payment_method;
   const toggleRefund = () => {
     const refund = movement.elements.kind.value === 'devolucion_venta';
+    for (const [selector, kind, name] of [['[data-fee-link]', 'pago_honorario', 'honorario_id'], ['[data-salary-link]', 'pago_sueldo', 'payroll_id']]) {
+      const linked = movement.elements.kind.value === kind;
+      $(selector, panel).hidden = !linked;
+      movement.elements[name].disabled = !linked;
+      movement.elements[name].required = linked;
+    }
     $('#refund-method', panel).hidden = refundMethod.disabled = !refund;
     refundMethod.required = refund;
   };
@@ -593,10 +621,29 @@ async function taxLedgerModal(period, reload) {
   movement.onsubmit = act(async (e) => {
     const data = form(e.target);
     if (refundMethod.disabled || data.payment_method === 'unknown') delete data.payment_method;
+    for (const name of ['honorario_id', 'payroll_id']) if (movement.elements[name].disabled || data[name] == null) Reflect.deleteProperty(data, name);
     await POST('/tax/movements', data);
     await refresh();
   });
-  $('#fiscal-document', panel).onsubmit = act(async (e) => { await POST('/tax/documents', form(e.target)); await refresh(); });
+  const documentForm = $('#fiscal-document', panel);
+  const show = (box, visible) => {
+    box.hidden = !visible;
+    box.querySelectorAll('input').forEach((input) => { input.disabled = !visible; });
+  };
+  const togglePurchase = () => {
+    const purchase = documentForm.elements.direction.value === 'compra';
+    $$('[data-purchase-only]', documentForm).forEach((box) => show(box, purchase));
+    show($('[data-seller]', documentForm), purchase && documentForm.elements.type.value === 'factura_compra');
+  };
+  documentForm.elements.direction.onchange = documentForm.elements.type.onchange = togglePurchase;
+  togglePurchase();
+  documentForm.onsubmit = act(async (e) => {
+    const data = form(e.target);
+    const payload = Object.fromEntries(Object.entries(data).filter(([key, value]) =>
+      !['counterparty_rut', 'credit_period', 'iva_recoverable'].includes(key) || (value !== '' && value != null && !e.target.elements[key].disabled)));
+    await POST('/tax/documents', payload);
+    await refresh();
+  });
   $('#close-fiscal', panel).onsubmit = act(async (e) => { await POST(`/tax/ledger/${period}`, form(e.target)); await refresh(); });
   $$('[data-reconcile]', panel).forEach((button) => button.onclick = act(async () => {
     await POST('/tax/documents', { ...documents.find((d) => d.id === Number(button.dataset.reconcile)), reconciled: true });

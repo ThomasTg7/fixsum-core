@@ -27,8 +27,11 @@ function save(period, data, actor) {
     const { regime, ppm_bracket = '', reduced_idpc, ppm_rate, idpc_rate } = data;
     if (!['14D3', '14D8', '14A'].includes(regime)) throw new AppError('Selecciona el régimen tributario');
     if (!['', 'inicio', 'hasta_50000', 'sobre_50000'].includes(ppm_bracket)) throw new AppError('Selecciona el tramo de ingresos');
+    // reduced_idpc is kept only so older records read the same; the legal rate no longer depends on it.
     values = { regime, ppm_bracket, reduced_idpc: typeof reduced_idpc === 'boolean' ? reduced_idpc : null,
       ppm_rate: ppm_rate == null ? null : rate(ppm_rate, 'el PPM'), idpc_rate: idpc_rate == null ? null : rate(idpc_rate, 'el IDPC') };
+    const factors = ppmFactors(data.ppm_factors) ?? read(period)?.ppm_factors;
+    if (factors) values.ppm_factors = factors;
   } else if (isMonthPeriod(period)) {
     const { uf_value, tope_imponible_uf, tope_cesantia_uf, mutual_adicional = 0, sis, aporte_empleador_pension } = data;
     values = { uf_value, tope_imponible_uf, tope_cesantia_uf, mutual_adicional: rate(mutual_adicional, 'la tasa adicional de mutual') };
@@ -48,20 +51,52 @@ function save(period, data, actor) {
     return read(period);
   });
 }
+// Statutory first-category rate by commercial year. Ley 21.755 lowered Pro Pyme General to 12,5% for 2025–2027 and
+// 15% for 2028; Circular 53 of 2025 treats its contribution milestone as met, so the rate does not depend on a choice.
+// Ley 21.850 lowers the general regime to 25,5% (2027), 24% (2028) and 23% (from 2029), and Pro Pyme General to 23% from 2029.
+function legalIdpcRate(regime, year) {
+  const y = Number(year);
+  if (regime === '14D8') return 0;
+  if (regime === '14A') return y <= 2026 ? 27 : y === 2027 ? 25.5 : y === 2028 ? 24 : 23;
+  if (regime === '14D3') return y < 2025 ? 25 : y <= 2027 ? 12.5 : y === 2028 ? 15 : 23;
+  return null;
+}
+// Pro Pyme PPM by month. Ley 21.755 halves 14 D N°3 PPM for income from August 2025 to December 2027;
+// Ley 21.850 lowers its base rate from 0,25% to 0,23% from January 2029.
+function legalPpmRate(regime, bracket, period) {
+  if (!bracket) return null;
+  const high = bracket === 'sobre_50000';
+  if (regime === '14D8') return high ? 0.5 : 0.2;
+  if (regime !== '14D3') return null;
+  const base = high ? 0.5 : period >= '2029-01' ? 0.23 : 0.25;
+  return period >= '2025-08' && period <= '2027-12' ? base / 2 : base;
+}
 function incomeParameters(period) {
   const year = period.slice(0, 4);
   const p = read(year);
   if (!p) return { regime: null, ppm_rate: null, idpc_rate: null };
-  const high = p.ppm_bracket === 'sobre_50000';
-  const relief = period >= '2025-08' && period <= '2027-12';
-  let ppm = null;
-  if (p.regime === '14D3' && p.ppm_bracket) ppm = (high ? 0.5 : 0.25) / (relief ? 2 : 1);
-  if (p.regime === '14D8' && p.ppm_bracket) ppm = high ? 0.5 : 0.2;
-  let idpc = p.regime === '14A' ? 27 : p.regime === '14D8' ? 0 : 25;
-  if (p.regime === '14D3' && year >= '2025' && year <= '2028') {
-    idpc = p.reduced_idpc === null ? null : p.reduced_idpc ? (year === '2028' ? 15 : 12.5) : 25;
+  return { ...p, ppm_rate: p.ppm_rate ?? legalPpmRate(p.regime, p.ppm_bracket, period),
+    idpc_rate: p.regime === '14D8' ? 0 : p.idpc_rate ?? legalIdpcRate(p.regime, year) };
+}
+// SII publishes, for each year, the factor that updates a PPM paid in each month up to December (LIR art. 95).
+// A payment made in December or later needs no update.
+function ppmFactor(year, paidOn) {
+  const month = paidOn.slice(0, 7);
+  if (month >= `${year}-12`) return 1;
+  if (month < `${year}-01`) return null;
+  return read(year)?.ppm_factors?.[month.slice(5)] ?? null;
+}
+function ppmFactors(value) {
+  if (value == null) return undefined;
+  if (typeof value !== 'object' || Array.isArray(value)) throw new AppError('Ingresa los factores de actualización por mes');
+  const out = {};
+  for (const [month, factor] of Object.entries(value)) {
+    if (!/^(0[1-9]|1[01])$/.test(month)) throw new AppError('Los factores de actualización van de enero a noviembre');
+    if (factor == null || factor === '') continue;
+    if (typeof factor !== 'number' || !Number.isFinite(factor) || factor < 0.5 || factor > 2) throw new AppError('Ingresa cada factor como 1,036 o similar');
+    out[month] = factor;
   }
-  return { ...p, ppm_rate: p.ppm_rate ?? ppm, idpc_rate: p.regime === '14D8' ? 0 : p.idpc_rate ?? idpc };
+  return out;
 }
 function payrollParameters(period) {
   const p = read(period);
@@ -77,4 +112,4 @@ function payrollParameters(period) {
     aporte_empleador_pension: p.aporte_empleador_pension ?? pension, sis, fapp_sis_cev_pct: fund };
 }
 
-module.exports = { read, save, honorarioRate, rate, incomeParameters, payrollParameters };
+module.exports = { read, save, honorarioRate, rate, incomeParameters, payrollParameters, legalIdpcRate, legalPpmRate, ppmFactor };

@@ -33,14 +33,14 @@ const results = list(fields('id title url'));
 const salesTax = fields('count total net iva');
 const purchases = fields('count net iva with_credit without_credit undocumented');
 const taxResult = fields('ingresos_netos costo_ventas costo_no_deducible gastos sueldos honorarios utilidad');
-const monthlyTax = fields('period anuladas retencion_honorarios impuesto_unico iva_debito iva_credito iva_sin_credito remanente_anterior iva_a_pagar remanente_siguiente ppm_base ppm_rate ppm ppm_pagado total_f29 disclaimer pendientes', {
+const monthlyTax = fields('period anuladas retencion_honorarios impuesto_unico iva_debito iva_credito iva_sin_credito iva_retenido remanente_anterior iva_a_pagar remanente_siguiente ppm_base ppm_rate ppm ppm_pagado total_f29 disclaimer pendientes', {
   ventas: fields('exento', { boletas: salesTax, facturas: salesTax }),
   compras: purchases,
   resultado: taxResult,
   caja: fields('received paid balance'),
   renta: fields('percibidos pagados ajuste base'),
 });
-const annualTax = fields('year regime ingresos_netos costo_ventas costo_no_deducible gastos sueldos honorarios renta_liquida_estimada idpc_rate idpc ppm_acumulado ppm_pagado saldo_estimado nota_regimen disclaimer', {
+const annualTax = fields('year regime ingresos_netos costo_ventas costo_no_deducible gastos sueldos honorarios renta_liquida_estimada idpc_rate idpc ppm_acumulado ppm_pagado ppm_actualizado saldo_estimado pendientes nota_regimen disclaimer', {
   meses: list(monthlyTax),
 });
 const report = fields('from to currency timezone deposits_held tickets_created tickets_closed low_stock inventory_value', {

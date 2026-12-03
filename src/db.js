@@ -313,6 +313,19 @@ const MIGRATIONS = [
   CREATE INDEX idx_deposits_cash_date ON ticket_deposits(created_at);
   CREATE INDEX idx_deposits_refund_date ON ticket_deposits(refunded_at) WHERE refunded_at IS NOT NULL;
   `,
+  `
+  ALTER TABLE fiscal_documents ADD COLUMN credit_period TEXT;
+  ALTER TABLE fiscal_documents ADD COLUMN iva_recoverable INTEGER;
+  ALTER TABLE fiscal_documents ADD COLUMN counterparty_rut TEXT;
+  ALTER TABLE invoices ADD COLUMN issued_snapshot TEXT;
+  CREATE INDEX idx_invoices_folio ON invoices(doc_type, folio) WHERE folio <> '';
+  `,
+  `
+  ALTER TABLE fiscal_movements ADD COLUMN honorario_id INTEGER REFERENCES honorarios(id);
+  ALTER TABLE fiscal_movements ADD COLUMN payroll_id INTEGER REFERENCES payroll(id);
+  CREATE INDEX idx_fiscal_movements_honorario ON fiscal_movements(honorario_id) WHERE honorario_id IS NOT NULL;
+  CREATE INDEX idx_fiscal_movements_payroll ON fiscal_movements(payroll_id) WHERE payroll_id IS NOT NULL;
+  `,
 ];
 
 function migrate() {

@@ -14,12 +14,21 @@ const clp = new Intl.NumberFormat('es-CL', {
 const money = (n) => clp.format(Number(n) || 0);
 const pesoFormat = new Intl.NumberFormat('es-CL', { useGrouping: 'always', maximumFractionDigits: 0 });
 const PESO_FIELDS = new Set(['estimate', 'deposit', 'cost', 'price', 'net', 'iva', 'total', 'gross', 'amount', 'unit_price', 'unit_cost',
-  'received', 'discount', 'employer_cost', 'gross_salary', 'non_taxable', 'impuesto_unico', 'iva_remanente_inicial', 'diagnostic_fee', 'uf_value']);
+  'received', 'discount', 'employer_cost', 'gross_salary', 'non_taxable', 'impuesto_unico', 'iva_remanente_inicial', 'diagnostic_fee']);
 function pesoValue(value) {
   const plain = String(value).replace(/[.$\s]/g, '').replace('−', '-');
   return /^-?\d+$/.test(plain) && Number.isSafeInteger(Number(plain)) ? Number(plain) : null;
 }
-const numberValue = (input) => input.hasAttribute('data-clp') ? pesoValue(input.value) : input.value === '' ? null : Number(input.value);
+// Accepts the Chilean "40.845,32" and the plain "40845.32" for values with decimals such as the UF.
+function decimalValue(value) {
+  let text = String(value).trim().replace(/\s/g, '');
+  if (!text) return null;
+  if (text.includes(',')) text = text.replace(/\./g, '').replace(',', '.');
+  else if (/^\d{1,3}(\.\d{3})+$/.test(text)) text = text.replace(/\./g, '');
+  return /^-?\d+(\.\d+)?$/.test(text) ? Number(text) : NaN;
+}
+const numberValue = (input) => input.hasAttribute('data-clp') ? pesoValue(input.value)
+  : input.hasAttribute('data-decimal') ? decimalValue(input.value) : input.value === '' ? null : Number(input.value);
 function formatPesoInput(input) {
   const value = pesoValue(input.value);
   const { min, max } = input.dataset;
@@ -182,7 +191,7 @@ function form(el) {
   const o = {};
   for (const i of $$('[name]', el)) {
     if (i.type === 'checkbox') o[i.name] = i.checked;
-    else if (i.type === 'number' || i.hasAttribute('data-clp')) o[i.name] = numberValue(i);
+    else if (i.type === 'number' || i.hasAttribute('data-clp') || i.hasAttribute('data-decimal')) o[i.name] = numberValue(i);
     else o[i.name] = i.value;
   }
   return o;
@@ -1125,11 +1134,12 @@ function ticketReceipt(t, trackUrl) {
     ${trackUrl ? `<p><b>Seguimiento:</b> ${esc(trackUrl)} · Vence ${dt(t.tracking_expires_at)}</p>` : ''}<p style="font-size:11px">${esc(t.signature ? t.accepted_terms ?? 'Esta firma antigua no tiene una copia verificable de las condiciones aceptadas.' : S.terms)}</p><p><a href="/privacidad">Aviso de privacidad del taller</a></p>
     ${t.signature ? `<img src="${esc(t.signature)}" style="max-width:220px">` : '<p>Firma: ______________________</p>'}</div>`;
 }
-function docHead(title, number, date, fiscal = false) {
-  return `<div class="head"><div><div style="font-size:18px;font-weight:700">${esc(fiscal && S.store_legal_name || S.store_name)}</div>
-    ${fiscal && S.store_rut ? `<div>RUT: ${esc(formatRut(S.store_rut))}</div>` : ''}
-    ${fiscal && S.store_giro ? `<div>Giro: ${esc(S.store_giro)}</div>` : ''}
-    <div>${esc(S.store_address)}</div><div>${esc(S.store_phone)} ${esc(S.store_email)}</div></div>
+// A sale passes the shop data saved when it was made, so a reprint shows what the original showed.
+function docHead(title, number, date, fiscal = false, shop = S) {
+  return `<div class="head"><div><div style="font-size:18px;font-weight:700">${esc(fiscal && shop.store_legal_name || shop.store_name)}</div>
+    ${fiscal && shop.store_rut ? `<div>RUT: ${esc(formatRut(shop.store_rut))}</div>` : ''}
+    ${fiscal && shop.store_giro ? `<div>Giro: ${esc(shop.store_giro)}</div>` : ''}
+    <div>${esc(shop.store_address)}</div><div>${esc(shop.store_phone)} ${esc(shop.store_email)}</div></div>
     <div style="text-align:right"><div style="font-size:18px;font-weight:700">${esc(title)}</div><div>${esc(number)}</div><div>${dt(date)}</div></div></div>`;
 }
 function signaturePad(onSave) {
@@ -1271,7 +1281,7 @@ function purchaseFields({ qty = null, supplier = '', date = today(), total = '',
     ${field('Documento de compra', sel('doc_type', Object.entries(EXPENSE_DOCUMENTS).filter(([type]) => type !== 'otro'), 'factura'))}
     ${qty !== null ? field('Unidades compradas', inp('qty', qty, 'type="number" min="0.000001" step="any" required')) : ''}
     ${field('Fecha de compra', inp('date', date, 'type="date" required'))}${field('Proveedor o vendedor', inp('supplier_name', supplier))}
-    ${field('Folio del documento', inp('folio'))}${field('Detalle de la compra (opcional)', inp('description', '', 'placeholder="Ej. pantalla recuperada de un equipo usado"'))}</div>
+    ${field('RUT del proveedor o vendedor', inp('supplier_rut', '', 'placeholder="12.345.678-5"'))}${field('Folio del documento', inp('folio'))}${field('Detalle de la compra (opcional)', inp('description', '', 'placeholder="Ej. pantalla recuperada de un equipo usado"'))}</div>
     <div class="grid g2" data-taxable-purchase>${field('Neto de la compra (CLP)', inp('net', net, 'type="number" min="1" required'))}${field('IVA del documento (opcional)', inp('iva', '', 'type="number" min="0"'))}</div>
     <div data-untaxed-purchase hidden>${field('Total pagado (CLP)', inp('total', total, 'type="number" min="1" required'))}</div>
     <p class="muted small" data-purchase-total></p>
@@ -1301,6 +1311,7 @@ function bindPurchase(root) {
     enable('[data-credit]', taxed);
     enable('[data-deductible]', doc !== 'sin_documento');
     named('folio').required = ['factura', 'factura_exenta', 'factura_compra_sin_iva'].includes(doc);
+    named('supplier_rut').required = doc === 'factura_compra_sin_iva';
     $('[data-undocumented]', section).hidden = doc !== 'sin_documento';
     amounts();
   };
@@ -1888,7 +1899,7 @@ async function pageInvoice(el, id) {
     const unitPrice = factura ? netPrice(l.unit_price, l.taxable, i.tax_rate) : l.unit_price;
     return `<tr><td>${esc(l.description)}</td><td class="right">${l.qty}</td><td class="right">${money(unitPrice)}</td><td class="right">${money(l.qty * unitPrice)}</td></tr>`;
   }).join('');
-  const doc = () => `<div class="doc">${docHead(`Comprobante de ${typeLabel.toLowerCase()}`, i.number, i.created_at, true)}
+  const doc = () => `<div class="doc">${docHead(`Comprobante de ${typeLabel.toLowerCase()}`, i.number, i.created_at, true, i.issuer || S)}
     ${i.folio ? `<p><b>Folio SII:</b> ${esc(i.folio)}</p>` : ''}
     <p><b>Cliente:</b> ${esc(customerName)}<br>
       ${factura ? `<b>RUT:</b> ${esc(formatRut(i.customer_rut))}<br><b>Giro:</b> ${esc(i.customer_giro)}<br><b>Dirección:</b> ${esc(i.customer_address)}<br>` : ''}
@@ -1904,10 +1915,10 @@ async function pageInvoice(el, id) {
     <p class="small">Comprobante interno. El documento tributario electrónico se emite en el SII.</p><p class="small">${esc(S.terms)}</p></div>`;
   const canPay = i.balance > 0 && i.status !== 'void';
   const paymentActions = canPay ? `<button class="btn primary" data-receipt-start data-payment="full">Pagar saldo · ${money(i.balance)}</button>${i.balance > 1 ? '<button class="btn" data-receipt-start data-payment="partial">Registrar abono</button>' : ''}` : '';
-  el.innerHTML = pageTop(`Venta <span class="mono">${esc(i.number)}</span> ${statusPill(i.status, 'inv')}`, `<button class="btn" id="printdoc">Imprimir</button>${isRole('manager') ? '<button class="btn" id="folio">Registrar folio SII</button>' : ''}${paymentActions}<button class="btn primary" data-receipt-retry hidden>Reintentar registro del pago</button>${isRole('manager') && i.status !== 'void' ? '<button class="btn danger" id="void">Anular</button>' : ''}`) + `<div class="card">${doc()}</div>`;
+  el.innerHTML = pageTop(`Venta <span class="mono">${esc(i.number)}</span> ${statusPill(i.status, 'inv')}`, `<button class="btn" id="printdoc">Imprimir</button>${!i.folio || isRole('manager') ? `<button class="btn" id="folio">${i.folio ? 'Cambiar folio SII' : 'Registrar folio SII'}</button>` : ''}${paymentActions}<button class="btn primary" data-receipt-retry hidden>Reintentar registro del pago</button>${isRole('manager') && i.status !== 'void' ? '<button class="btn danger" id="void">Anular</button>' : ''}`) + `<div class="card">${doc()}</div>`;
   $('#printdoc').onclick = () => printHTML(doc());
   if ($('#folio')) $('#folio').onclick = () => {
-    const m = modal(`<h2>Registrar folio SII</h2><form id="folio-form">${field('Folio SII', inp('folio', i.folio, 'maxlength="20" autofocus'))}<button class="btn primary">Guardar</button></form>`);
+    const m = modal(`<h2>Registrar folio SII</h2><form id="folio-form">${field('Folio SII', inp('folio', i.folio, 'maxlength="15" inputmode="numeric" pattern="[0-9]*" autofocus'))}<button class="btn primary">Guardar</button></form>`);
     $('#folio-form', m).onsubmit = act(async (e) => {
       await POST(`/invoices/${i.id}/folio`, form(e.target));
       closeModal(); toast('Folio guardado'); pageInvoice(el, id);

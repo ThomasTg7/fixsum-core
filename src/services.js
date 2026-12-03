@@ -883,7 +883,25 @@ function ticketInvoicePreview(id) {
     excess: Math.max(0, deposit_total - totals.total), line_count: lines.length };
 }
 
-const cleanFolio = (folio) => String(folio ?? '').trim().slice(0, 20);
+// SII folios are numbers. One folio belongs to one sale of each document type.
+function cleanFolio(folio, docType, invoiceId = 0) {
+  const value = String(folio ?? '').trim();
+  if (!value) return '';
+  if (!/^\d{1,15}$/.test(value)) throw new AppError('El folio SII debe tener solo números');
+  const plain = value.replace(/^0+/, '');
+  const taken = all("SELECT folio FROM invoices WHERE doc_type = ? AND folio <> '' AND id <> ?", docType, invoiceId)
+    .some((row) => row.folio.replace(/^0+/, '') === plain);
+  if (taken) throw new AppError('Ese folio ya está registrado en otra venta', 409);
+  return value;
+}
+// What the printed receipt showed when the sale was made, so later edits to the customer or the shop do not rewrite it.
+function issuedSnapshot(customerId, settings) {
+  const c = customerId ? get('SELECT first_name, last_name, company, rut, giro, address FROM customers WHERE id = ?', customerId) : null;
+  return JSON.stringify({
+    customer: c && { name: `${c.first_name} ${c.last_name}`.trim(), company: c.company, rut: c.rut, giro: c.giro, address: c.address },
+    issuer: Object.fromEntries(['store_name', 'store_legal_name', 'store_rut', 'store_giro', 'store_address', 'store_phone', 'store_email'].map((k) => [k, settings[k] ?? ''])),
+  });
+}
 function operationIdentity(operationId, actor, request) {
   if (operationId === undefined) return null;
   if (typeof operationId !== 'string' || !/^[a-zA-Z0-9_-]{16,80}$/.test(operationId)) {
@@ -962,9 +980,10 @@ function createInvoice({ customer_id = null, ticket_id = null, lines = [], disco
       throw new AppError('El saldo cambió. Vuelve a abrir el cobro y revisa los montos', 409);
     }
     const number = nextNumber('invoices', s.invoice_prefix);
-    const r = run(`INSERT INTO invoices (number, customer_id, ticket_id, subtotal, discount, tax, total, notes, created_by, doc_type, folio, tax_rate, stock_moves_linked)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1)`,
-      number, customer_id, ticket_id, totals.subtotal, totals.discount, totals.tax, totals.total, notes, actor?.id || null, doc_type, cleanFolio(folio), taxRate);
+    const r = run(`INSERT INTO invoices (number, customer_id, ticket_id, subtotal, discount, tax, total, notes, created_by, doc_type, folio, tax_rate, stock_moves_linked, issued_snapshot)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,?)`,
+      number, customer_id, ticket_id, totals.subtotal, totals.discount, totals.tax, totals.total, notes, actor?.id || null, doc_type, cleanFolio(folio, doc_type), taxRate,
+      issuedSnapshot(customer_id, s));
     const id = Number(r.lastInsertRowid);
     for (const l of norm) {
       run('INSERT INTO invoice_lines (invoice_id, item_id, description, qty, unit_price, unit_cost, taxable, from_ticket, non_deductible_cost) VALUES (?,?,?,?,?,?,?,?,?)',
@@ -1015,6 +1034,13 @@ function getInvoice(idOrNumber) {
                    FROM invoices i LEFT JOIN customers c ON c.id = i.customer_id LEFT JOIN tickets t ON t.id = i.ticket_id
                    WHERE i.id = ? OR i.number = ? ORDER BY (i.id = ?) DESC LIMIT 1`, id, String(idOrNumber), id);
   if (!inv) throw notFound('Venta no encontrada');
+  const snapshot = inv.issued_snapshot ? JSON.parse(inv.issued_snapshot) : null;
+  delete inv.issued_snapshot;
+  if (snapshot?.customer) {
+    const c = snapshot.customer;
+    Object.assign(inv, { customer_name: c.name, customer_company: c.company, customer_rut: c.rut, customer_giro: c.giro, customer_address: c.address });
+  }
+  inv.issuer = snapshot?.issuer ?? null;
   inv.lines = all('SELECT * FROM invoice_lines WHERE invoice_id = ?', inv.id);
   inv.net = inv.total - inv.tax;
   inv.exempt = calcTotals(inv.lines, inv.discount, inv.tax_rate ?? 0).exempt;
@@ -1024,9 +1050,22 @@ function getInvoice(idOrNumber) {
   inv.overpaid = Math.max(0, money(inv.paid - inv.total));
   return inv;
 }
-function setInvoiceFolio(id, folio) {
-  if (!run('UPDATE invoices SET folio = ? WHERE id = ?', cleanFolio(folio), id).changes) throw notFound('Venta no encontrada');
-  return getInvoice(id);
+// Anyone who can sell may record the folio once; changing a recorded folio needs a manager.
+function setInvoiceFolio(id, folio, actor) {
+  return tx(() => {
+    const inv = get('SELECT id, doc_type, folio FROM invoices WHERE id = ?', id);
+    if (!inv) throw notFound('Venta no encontrada');
+    const value = cleanFolio(folio, inv.doc_type, inv.id);
+    if (value === inv.folio) return getInvoice(id);
+    if (inv.folio && !['manager', 'admin'].includes(actor?.role)) throw new AppError('Solo un encargado puede cambiar un folio registrado', 403);
+    const linked = get('SELECT folio FROM fiscal_documents WHERE invoice_id = ? AND reference_id IS NULL', id);
+    if (linked && linked.folio.replace(/^0+/, '') !== value.replace(/^0+/, '')) {
+      throw new AppError('El folio no coincide con el documento tributario registrado para esta venta', 409);
+    }
+    run('UPDATE invoices SET folio = ? WHERE id = ?', value, id);
+    audit(actor?.name, 'invoice.folio', { id, previous: inv.folio, folio: value });
+    return getInvoice(id);
+  });
 }
 function listInvoices({ q = '', status = '', from = '', to = '', limit = 200 } = {}) {
   const like = `%${q}%`;
@@ -1432,7 +1471,7 @@ module.exports = {
   listPrices, savePrice, deletePrice, quoteRepair, importPhonePrices, publicPhonePrices, ticketOptions, addTicketOption,
   listTickets, getTicket, createTicket, updateTicket, setTicketStatus, addNote, addTicketItem, removeTicketItem, publicTicket, changeTracking,
   addDeposit, removeDeposit, ticketTimer, addManualTime, runningTimer, emit, WEBHOOK_EVENTS,
-  createInvoice, ticketInvoicePreview, getInvoice, listInvoices, setInvoiceFolio, recordPayment, voidInvoice,
+  createInvoice, ticketInvoicePreview, getInvoice, listInvoices, setInvoiceFolio, cleanFolio, recordPayment, voidInvoice,
   listPOs, getPO, createPO, setPOStatus, receivePO, partsOrderList,
   listAppointments, bookAppointment, updateAppointment, clock, clockStatus,
   report, dashboard, localToday, defaultSupplier,

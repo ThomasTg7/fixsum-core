@@ -109,6 +109,8 @@ function saveExpense(data, actor, id = null, { poId = null, itemId = null, qty =
       payment_method: trim(data.payment_method ?? existing?.payment_method),
     };
 
+    // The shop issues the factura de compra, so it must identify the seller (used phones bought from people, art. 88 bis practice).
+    if (type === 'factura_compra_sin_iva' && !values.supplier_rut) throw new AppError('Ingresa el RUT del vendedor de la factura de compra');
     const cols = Object.keys(values);
     if (existing) {
       if (get('SELECT 1 FROM fiscal_movements WHERE expense_id = ?', id) && ['doc_type', 'net', 'iva', 'total', 'iva_credit', 'deductible'].some((key) => existing[key] !== values[key])) throw new AppError('El gasto tiene pagos registrados y requiere una corrección documentada');
@@ -146,12 +148,14 @@ function deleteExpense(id, actor) {
 
 function listHonorarios({ from = '', to = '' } = {}) {
   validateDateRange(from, to);
-  return all(`SELECT * FROM honorarios WHERE (? = '' OR date >= ?) AND (? = '' OR date <= ?)
+  return all(`SELECT h.*, COALESCE((SELECT SUM(amount) FROM fiscal_movements m WHERE m.honorario_id = h.id AND m.kind = 'pago_honorario'), 0) AS paid
+    FROM honorarios h WHERE (? = '' OR date >= ?) AND (? = '' OR date <= ?)
     ORDER BY date DESC, id DESC`, from, from, to, to);
 }
 
 function getHonorario(id) {
-  const row = Number.isSafeInteger(id) && get('SELECT * FROM honorarios WHERE id = ?', id);
+  const row = Number.isSafeInteger(id) && get(`SELECT h.*, COALESCE((SELECT SUM(amount) FROM fiscal_movements m
+    WHERE m.honorario_id = h.id AND m.kind = 'pago_honorario'), 0) AS paid FROM honorarios h WHERE h.id = ?`, id);
   if (!row) throw new AppError('Honorario no encontrado', 404);
   return row;
 }
@@ -175,6 +179,7 @@ function saveHonorario(data, actor, id = null) {
     if (rate !== legalRate && !(sameDate && rate === existing.retention_rate) && !reason) throw new AppError('Indica el respaldo de la tasa excepcional');
     const withholding = amount(gross * rate / 100, 'monto de retención', 0);
     const retention = mode === 'receptor' ? withholding : 0;
+    if (existing?.paid && gross - retention < existing.paid) throw new AppError('El honorario tiene pagos registrados por más que el nuevo líquido');
     const values = [date, name, rut, trim(data.folio ?? existing?.folio), trim(data.description ?? existing?.description),
       gross, rate, retention, gross - retention];
     if (existing) {
@@ -193,7 +198,7 @@ function saveHonorario(data, actor, id = null) {
 
 function deleteHonorario(id, actor) {
   return tx(() => {
-    getHonorario(id);
+    if (getHonorario(id).paid) throw new AppError('El honorario tiene pagos registrados');
     run('DELETE FROM honorarios WHERE id = ?', id);
     audit(actor?.name, 'honorario.delete', { id });
     return { ok: true };
@@ -205,14 +210,15 @@ function validatePayrollPeriod(period) {
 }
 
 const readPayroll = (row) => ({ ...row, breakdown: JSON.parse(row.breakdown) });
+const PAYROLL_PAID = `COALESCE((SELECT SUM(amount) FROM fiscal_movements m WHERE m.payroll_id = p.id AND m.kind = 'pago_sueldo'), 0) AS paid`;
 
 function listPayroll({ period = '' } = {}) {
   if (period) validatePayrollPeriod(period);
-  return all("SELECT * FROM payroll WHERE (? = '' OR period = ?) ORDER BY period DESC, id DESC", period, period).map(readPayroll);
+  return all(`SELECT p.*, ${PAYROLL_PAID} FROM payroll p WHERE (? = '' OR period = ?) ORDER BY period DESC, id DESC`, period, period).map(readPayroll);
 }
 
 function getPayroll(id) {
-  const row = Number.isSafeInteger(id) && get('SELECT * FROM payroll WHERE id = ?', id);
+  const row = Number.isSafeInteger(id) && get(`SELECT p.*, ${PAYROLL_PAID} FROM payroll p WHERE p.id = ?`, id);
   if (!row) throw new AppError('Registro de sueldo no encontrado', 404);
   return readPayroll(row);
 }
@@ -266,6 +272,7 @@ function savePayroll(data, actor, id = null) {
     } else {
       cost = amount(data.employer_cost ?? (existing?.mode === 'simple' ? existing.employer_cost : undefined), 'costo empresa');
     }
+    if (existing?.paid && cost < existing.paid) throw new AppError('El sueldo tiene pagos registrados por más que el nuevo costo empresa');
     const values = [period, name, rut, inputs.contract_type, mode, inputs.gross_salary, inputs.non_taxable, cost,
       impuestoUnico, JSON.stringify(breakdown), trim(data.notes ?? existing?.notes)];
     if (existing) {
@@ -284,7 +291,7 @@ function savePayroll(data, actor, id = null) {
 
 function deletePayroll(id, actor) {
   return tx(() => {
-    getPayroll(id);
+    if (getPayroll(id).paid) throw new AppError('El sueldo tiene pagos registrados');
     run('DELETE FROM payroll WHERE id = ?', id);
     audit(actor?.name, 'payroll.delete', { id });
     return { ok: true };
@@ -377,7 +384,7 @@ function finishTaxMonth(m, vat, settings) {
   const cash = ledger.cash(from, to, settings.timezone, { detail: true });
   const movements = ledger.list(period).movements;
   const total = (kind) => money(movements.filter((row) => row.kind === kind).reduce((sum, row) => sum + row.amount, 0));
-  const out = suppliers.amount + total('pago_honorario') + total('pago_sueldo');
+  const out = suppliers.amount + ledger.paidFees(from, to).amount + total('pago_sueldo');
   const adjustment = total('ajuste_base');
   const proPyme = ['14D3', '14D8'].includes(config.regime);
   const ppmBase = proPyme ? Math.max(0, received.amount) : null;
@@ -414,18 +421,23 @@ function ivaByPeriod(periods, settings) {
   const firstDocument = get('SELECT substr(MIN(date),1,7) AS period FROM fiscal_documents').period;
   const first = [periods[0], settings.tax_start_period, firstDocument].filter(Boolean).sort()[0];
   // An adjustment can omit its expense ID and still inherits it from the original purchase.
+  // Purchase IVA counts in the month the credit is used, and only for the recoverable part (common use, non-recoverable IVA).
+  // The IVA of a factura de compra is withheld by the shop and paid apart from the credit.
   const rows = all(`WITH documents AS (
-    SELECT substr(d.date,1,7) AS period, d.direction, d.reconciled,
-      IIF(d.type='nota_credito',-d.iva,d.iva) AS signed_iva, COALESCE(e.iva_credit,1) AS eligible
+    SELECT IIF(d.direction='compra', COALESCE(d.credit_period, original.credit_period, substr(d.date,1,7)), substr(d.date,1,7)) AS period,
+      d.direction, d.reconciled, IIF(d.type='nota_credito',-1,1) AS sign, d.iva,
+      COALESCE(d.iva_recoverable, IIF(COALESCE(e.iva_credit,1)=1, d.iva, 0)) AS recoverable,
+      IIF(COALESCE(original.type,d.type)='factura_compra', 1, 0) AS withheld
     FROM fiscal_documents d
     LEFT JOIN fiscal_documents original ON original.id=d.reference_id
     LEFT JOIN expenses e ON e.id=COALESCE(d.expense_id,original.expense_id)
     WHERE d.date <= ?
   )
     SELECT period,
-      SUM(CASE WHEN direction='venta' AND reconciled=1 THEN signed_iva ELSE 0 END) AS debit,
-      SUM(CASE WHEN direction='compra' AND reconciled=1 AND eligible=1 THEN signed_iva ELSE 0 END) AS credit,
-      SUM(CASE WHEN direction='compra' AND reconciled=1 AND eligible=0 THEN signed_iva ELSE 0 END) AS excluded_credit,
+      SUM(CASE WHEN direction='venta' AND reconciled=1 THEN sign*iva ELSE 0 END) AS debit,
+      SUM(CASE WHEN direction='compra' AND reconciled=1 THEN sign*recoverable ELSE 0 END) AS credit,
+      SUM(CASE WHEN direction='compra' AND reconciled=1 THEN sign*(iva-recoverable) ELSE 0 END) AS excluded_credit,
+      SUM(CASE WHEN direction='compra' AND reconciled=1 AND withheld=1 THEN sign*iva ELSE 0 END) AS withheld,
       SUM(1-reconciled) AS pending
     FROM documents GROUP BY period`, last + '-31');
   const docs = new Map(rows.map((row) => [row.period, row]));
@@ -435,7 +447,7 @@ function ivaByPeriod(periods, settings) {
   let carry = 0;
   for (let period = first; period <= last; period = following(period)) {
     if (period === settings.tax_start_period || (!settings.tax_start_period && period === first)) carry = money(settings.iva_remanente_inicial);
-    const { debit = 0, credit = 0, excluded_credit = 0, pending = 0 } = docs.get(period) || {};
+    const { debit = 0, credit = 0, excluded_credit = 0, withheld = 0, pending = 0 } = docs.get(period) || {};
     const confirmed = adjustments.get('iva_remanente' + period);
     const previousUtm = adjustments.get('utm' + period);
     const nextUtm = adjustments.get('utm' + following(period));
@@ -444,7 +456,7 @@ function ivaByPeriod(periods, settings) {
     else if (carry && previousUtm && nextUtm) carry = money(carry * nextUtm / previousUtm);
     else if (carry) carry = null;
     const balance = carry == null ? null : debit - credit - carry;
-    if (period >= periods[0]) values.set(period, { iva_debito: debit, iva_credito: credit, iva_sin_credito: excluded_credit,
+    if (period >= periods[0]) values.set(period, { iva_debito: debit, iva_credito: credit, iva_sin_credito: excluded_credit, iva_retenido: withheld,
       remanente_nominal: nominal, remanente_anterior: carry, reajuste_remanente: carry == null || nominal == null ? null : carry - nominal,
       iva_a_pagar: balance == null ? null : Math.max(0, balance),
       remanente_siguiente: balance == null ? null : Math.max(0, -balance), documentos_por_conciliar: pending });
@@ -477,11 +489,24 @@ function taxMonth(period) {
   return taxMonths([period], settings)[0];
 }
 
+const percent = (value) => String(value).replace('.', ',') + '%';
 const REGIME_NOTES = {
-  '14D3': 'Tasa Pro Pyme 12,5% transitoria (2025–2027), sujeta a requisitos. Confírmala para el año que declaras.',
-  '14D8': 'En Pro Pyme Transparente la renta se atribuye a los dueños y tributa en su Global Complementario o Impuesto Adicional. Los PPM se imputan en la declaración de los dueños.',
-  '14A': 'Régimen General, tasa 27%.',
+  '14D3': (year) => `Pro Pyme General: tasa legal de ${percent(fiscal.legalIdpcRate('14D3', year))} para el año comercial ${year} (Leyes 21.755 y 21.850).`,
+  '14D8': () => 'En Pro Pyme Transparente la renta se atribuye a los dueños y tributa en su Global Complementario o Impuesto Adicional. Los PPM se imputan en la declaración de los dueños.',
+  '14A': (year) => `Régimen General: tasa legal de ${percent(fiscal.legalIdpcRate('14A', year))} para el año comercial ${year} (Ley 21.850).`,
 };
+
+// PPM are credited against the annual tax updated by the factor SII publishes for the month each one was paid.
+function updatedPpm(year) {
+  const missing = new Set();
+  let total = 0;
+  for (const payment of ledger.ppmPayments(year)) {
+    const factor = fiscal.ppmFactor(year, payment.date);
+    if (factor == null) missing.add(payment.date.slice(0, 7));
+    else total += money(payment.amount * factor);
+  }
+  return { amount: missing.size ? null : money(total), missing: [...missing].sort() };
+}
 
 function taxYear(value) {
   const settings = getSettings();
@@ -503,11 +528,17 @@ function taxYear(value) {
   const idpc = regime === '14D8' ? 0 : rent == null || config.idpc_rate == null ? null : money(Math.max(0, rent) * config.idpc_rate / 100);
   const ppm = meses.reduce((sum, m) => sum + (m.ppm ?? 0), 0);
   const paid = meses.reduce((sum, m) => sum + m.ppm_pagado, 0);
+  const updated = updatedPpm(prefix);
+  const pending = [];
+  if (updated.missing.length) pending.push(`Registra el factor de actualización de PPM de ${updated.missing.join(', ')} publicado por el SII.`);
+  if (config.idpc_rate != null && config.idpc_rate !== fiscal.legalIdpcRate(regime, prefix)) pending.push('La tasa de IDPC registrada difiere de la tasa legal del año. Revisa el respaldo.');
   return {
     year, regime, meses, ...totals, renta_liquida_estimada: rent,
     idpc_rate: config.idpc_rate, idpc, ppm_acumulado: meses.some((m) => m.ppm == null) ? null : ppm, ppm_pagado: paid,
-    saldo_estimado: regime === '14D3' && idpc !== null ? idpc - paid : null,
-    nota_regimen: REGIME_NOTES[regime] || 'Confirma los antecedentes del año comercial.', disclaimer: DISCLAIMER,
+    ppm_actualizado: updated.amount,
+    saldo_estimado: regime === '14D3' && idpc !== null && updated.amount !== null ? idpc - updated.amount : null,
+    pendientes: pending,
+    nota_regimen: REGIME_NOTES[regime]?.(prefix) || 'Confirma los antecedentes del año comercial.', disclaimer: DISCLAIMER,
   };
 }
 
