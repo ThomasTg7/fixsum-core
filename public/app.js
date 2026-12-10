@@ -455,6 +455,12 @@ function showMenu(open, moveFocus = false) {
   if (moveFocus) (isOpen ? $('.side-close', side) : toggle).focus();
 }
 
+// When the sidebar is taller than the screen (an iPad in landscape), it scrolls with the page and then
+// stays put with its bottom in view, so every link and the clock are reachable by scrolling the page.
+function fitSide() {
+  const side = $('#side');
+  if (side) side.style.setProperty('--side-top', `${Math.min(0, Math.round(innerHeight - side.offsetHeight))}px`);
+}
 function shell() {
   if ($('#main')) return $('#main');
   $('#app').innerHTML = `<div class="shell">
@@ -472,6 +478,9 @@ function shell() {
       <button type="button" data-action="menu" aria-controls="side" aria-expanded="false">${icon('more')}<span>Más</span></button>
     </nav></div>`;
   drawTimerBadge();
+  fitSide();
+  if (typeof ResizeObserver === 'function') new ResizeObserver(fitSide).observe($('#side'));
+  if (!fitSide.bound) { fitSide.bound = true; addEventListener('resize', fitSide); }
   $('#logout').onclick = act(async () => {
     await POST('/logout');
     ME = null;
