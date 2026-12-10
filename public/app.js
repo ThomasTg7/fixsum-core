@@ -175,6 +175,7 @@ const ICONS = {
   right: '<path d="m10 6 6 6-6 6"/>',
   back: '<path d="m14 6-6 6 6 6"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
+  edit: '<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4Z"/><path d="m13.5 6.5 4 4"/>',
   logout: '<path d="M11 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5m5-12 4 4-4 4m4-4H9"/>',
 };
 const icon = (name) => `<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${ICONS[name]}</svg>`;
@@ -746,7 +747,7 @@ function bindKanban(root, reload) {
   $$('[data-move]', root).forEach((s) => (s.onchange = () => move(s.dataset.move, s.value)));
 }
 
-function customerPicker(container, onPick, { canCreate = true } = {}) {
+function customerPicker(container, onPick, { canCreate = true, nested = false } = {}) {
   container.innerHTML = `<div class="customer-search">${searchBox('id="cq" aria-label="Buscar cliente" placeholder="Nombre, teléfono o RUT" autocomplete="off"')}${canCreate ? `<button type="button" class="btn" id="cnew">${icon('plus')}Nuevo cliente</button>` : ''}</div><div id="cres" class="search-results"></div>`;
   const input = $('#cq', container);
   const results = $('#cres', container);
@@ -759,22 +760,27 @@ function customerPicker(container, onPick, { canCreate = true } = {}) {
   });
   input.oninput = () => load(input.value.trim() ? 160 : 0);
   input.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); load(); } };
-  if (canCreate) $('#cnew', container).onclick = () => editCustomer(null, onPick, input.value);
+  if (canCreate) $('#cnew', container).onclick = () => editCustomer(null, onPick, input.value, { nested });
 }
-function editCustomer(c, done, prefill = '') {
+function editCustomer(c, done, prefill = '', { nested = false } = {}) {
   const isPhone = /^[\d\s()+-]+$/.test(prefill);
   const m = modal(`<h2>${c ? 'Editar cliente' : 'Nuevo cliente'}</h2><form id="cf"><div class="grid g2">
     ${field('Nombre', inp('first_name', c?.first_name || (!isPhone ? prefill.split(' ')[0] : ''), 'required autofocus'))}${field('Apellido', inp('last_name', c?.last_name || (!isPhone ? prefill.split(' ').slice(1).join(' ') : '')))}
     ${field('Teléfono', inp('phone', c?.phone || (isPhone ? prefill : ''), 'type="tel" placeholder="+56 9 1234 5678"'))}${field('Correo electrónico', inp('email', c?.email, 'type="email"'))}
     ${field('Empresa', inp('company', c?.company))}${field('Dirección', inp('address', c?.address))}${field('RUT', inp('rut', formatRut(c?.rut), 'placeholder="12.345.678-5"'))}${field('Giro', inp('giro', c?.giro))}</div>
     ${field('Notas', `<textarea name="notes">${esc(c?.notes)}</textarea>`)}
-    <div class="row"><button class="btn primary">Guardar</button><button type="button" class="btn" data-action="close-modal">Cancelar</button></div></form>`);
-  $('#cf', m).onsubmit = act(async (e) => { const r = c ? await PUT('/customers/' + c.id, form(e.target)) : await POST('/customers', form(e.target)); closeModal(); done(r); });
+    <div class="row"><button class="btn primary">Guardar</button><button type="button" class="btn" data-action="close-modal">Cancelar</button></div></form>`, { nested });
+  $('#cf', m).onsubmit = act(async (e) => { const r = c ? await PUT('/customers/' + c.id, form(e.target)) : await POST('/customers', form(e.target)); closeModal(m.closest('dialog')); done(r); });
 }
 
 const CATALOG_LABELS = { brand: 'Marca', model: 'Modelo', issue: 'Problema frecuente', repair: 'Servicio o tipo de reparación' };
 const otherChoice = '@other';
 const addChoice = '@add';
+// Prices for a service that does not depend on the phone, such as a liquid-damage cleaning.
+const anyChoice = '@any';
+const ANY_LABELS = { brand: 'Cualquier marca', model: 'Cualquier modelo' };
+const anyBrand = (brand) => brand || ANY_LABELS.brand;
+const anyModel = (model) => model || ANY_LABELS.model;
 
 function catalogField(kind, { required = false } = {}) {
   const title = CATALOG_LABELS[kind];
@@ -784,7 +790,8 @@ function catalogField(kind, { required = false } = {}) {
     <div class="catalog-other" hidden>${field(other, '<input maxlength="100" disabled>')}</div></div>`;
 }
 
-function bindTicketCatalog(root, initial, defaults = {}) {
+// allowAny: let brand and model be "any" (stored as an empty value), used by the price list.
+function bindTicketCatalog(root, initial, defaults = {}, { allowAny = false } = {}) {
   let catalog = initial;
   const fields = new Map($$('[data-catalog]', root).map((node) => [node.dataset.catalog, {
     select: $('select', node), custom: $('.catalog-other input', node), panel: $('.catalog-other', node),
@@ -793,8 +800,10 @@ function bindTicketCatalog(root, initial, defaults = {}) {
   const folded = (value) => String(value ?? '').trim().toLocaleLowerCase('es-CL');
   const current = (kind) => {
     const field = fields.get(kind);
-    return !field ? '' : field.select.value === otherChoice ? field.custom.value.trim() : field.select.value;
+    if (!field || field.select.value === anyChoice) return '';
+    return field.select.value === otherChoice ? field.custom.value.trim() : field.select.value;
   };
+  const anyAllowed = (kind) => allowAny && Object.hasOwn(ANY_LABELS, kind);
   const values = (kind) => {
     if (kind !== 'model') return catalog[{ brand: 'brands', issue: 'issues', repair: 'repairs' }[kind]];
     const brand = folded(current('brand'));
@@ -830,9 +839,14 @@ function bindTicketCatalog(root, initial, defaults = {}) {
     }
     const prompt = visible.length || !f.search || f.search.hidden
       ? `Selecciona ${CATALOG_LABELS[kind].toLowerCase()}` : 'Sin coincidencias';
-    f.select.replaceChildren(new Option(prompt, ''), ...visible.map((value) => new Option(value, value)), new Option('Otro…', otherChoice));
+    const brandIsAny = kind === 'model' && anyAllowed('model') && fields.get('brand')?.select.value === anyChoice;
+    f.select.replaceChildren(new Option(prompt, ''), ...(anyAllowed(kind) ? [new Option(ANY_LABELS[kind], anyChoice)] : []),
+      ...visible.map((value) => new Option(value, value)), new Option('Otro…', otherChoice));
     f.select.add(new Option('Agregar al catálogo…', addChoice));
-    f.select.value = selectedOption ?? (selected ? otherChoice : '');
+    f.select.value = brandIsAny || (anyAllowed(kind) && selected === anyChoice) ? anyChoice : selectedOption ?? (selected ? otherChoice : '');
+    // Any brand always means any model too.
+    f.select.disabled = brandIsAny;
+    if (f.search && brandIsAny) f.search.hidden = true;
     f.previous = f.select.value;
     if (f.select.value === otherChoice) f.custom.value = selected;
     reveal(f);
@@ -936,11 +950,12 @@ async function pageNewTicket(el) {
     $('#intake-save', el).hidden = step !== steps.length - 1;
     if (step === 2 && priceSelect) {
       const current = priceSelect.value;
-      const fits = (kind, value) => !choices.current(kind) || value.toLowerCase() === choices.current(kind).toLowerCase();
+      // An empty brand or model in the price list fits any device.
+      const fits = (kind, value) => !value || !choices.current(kind) || value.toLowerCase() === choices.current(kind).toLowerCase();
       const matching = prices.filter((p) => (!p.device_type || p.device_type === formEl.elements.device_type.value)
         && fits('brand', p.brand) && fits('model', p.model));
       priceSelect.replaceChildren(new Option(matching.length ? 'Sin precio de referencia' : 'Sin precios para este equipo', ''),
-        ...matching.map((p) => new Option(`${p.brand} ${p.model} · ${[p.repair, p.variant].filter(Boolean).join(' · ')} (${money(p.price)})`, p.id)));
+        ...matching.map((p) => new Option(`${p.brand ? `${p.brand} ${anyModel(p.model)}` : 'Cualquier equipo'} · ${[p.repair, p.variant].filter(Boolean).join(' · ')} (${money(p.price)})`, p.id)));
       if (matching.some((p) => String(p.id) === current)) priceSelect.value = current;
       else clearPriceReference();
     }
@@ -972,11 +987,14 @@ async function pageNewTicket(el) {
   if (priceSelect) priceSelect.onchange = (e) => {
     const p = prices.find((x) => x.id == e.target.value);
     if (!p) { clearPriceReference(); return; }
-    choices.set('brand', p.brand); choices.set('model', p.model); choices.set('repair', p.repair);
+    // A general price keeps the device the customer brought in.
+    if (p.brand) choices.set('brand', p.brand);
+    if (p.brand && p.model) choices.set('model', p.model); else if (p.brand) choices.refreshModel(choices.current('model'));
+    choices.set('repair', p.repair);
     setPeso(formEl.elements.estimate, p.price);
     formEl.elements.warranty_days.value = p.warranty_days;
     formEl.dataset.priceItem = p.item_id || '';
-    formEl.dataset.priceDesc = [p.repair, `${p.brand} ${p.model}`, p.variant].filter(Boolean).join(' · ');
+    formEl.dataset.priceDesc = [p.repair, [p.brand, p.model].filter(Boolean).join(' '), p.variant].filter(Boolean).join(' · ');
     formEl.dataset.price = p.price;
   };
   formEl.dataset.route = location.hash;
@@ -1004,6 +1022,7 @@ async function pageTicket(el, id) {
   const shareUrl = trackUrl && t.demo_tracking_grant ? trackUrl + '?demo=' + encodeURIComponent(t.demo_tracking_grant) : trackUrl;
   const chk = (obj) => Object.keys(obj).length ? Object.entries(obj).map(([k, v]) => `<span class="pill ${v ? 'ok' : 'bad'}">${v ? '✓' : '✗'} ${esc(k)}</span>`).join(' ') : '<span class="muted">Sin registro</span>';
   el.innerHTML = `<a class="back-link" href="#/tickets">${icon('back')}Órdenes de trabajo</a>` + pageTop(`${esc(t.number)}`, `
+      <button class="btn" id="edit-order">${icon('edit')}Editar orden</button>
       <button class="btn" id="plabel">Imprimir etiqueta</button><button class="btn" id="preceipt">Imprimir comprobante</button>
       ${t.invoice_id ? `<a class="btn primary" href="#/invoices/${t.invoice_id}">Ver venta</a>` : `<button class="btn primary" id="inv">Crear venta</button>`}`) + `
   <section class="card ticket-progress"><div class="section-header"><h2>Seguimiento de la orden</h2>${statusPill(t.status)}</div><div class="grid g3">
@@ -1015,14 +1034,15 @@ async function pageTicket(el, id) {
     <div class="card"><div class="row" style="justify-content:space-between;align-items:flex-start"><div>
       <h2>${esc([t.brand, t.model].join(' ').trim() || label('device', t.device_type))}</h2><div class="muted">${esc(label('device', t.device_type))} · IMEI / Número de serie <span class="mono">${esc(t.serial || '-')}</span></div>
       <p>${esc(t.issue)}</p>
-      ${t.repair_type ? `<span class="pill brand">${esc(t.repair_type)}</span> ` : ''}${Object.entries(t.custom || {}).map(([k, v]) => `<span class="pill">${esc(k)}: ${esc(v)}</span>`).join(' ')}</div><button class="btn sm" id="edit">Editar</button></div>
+      ${t.repair_type ? `<span class="pill brand">${esc(t.repair_type)}</span> ` : ''}${Object.entries(t.custom || {}).map(([k, v]) => `<span class="pill">${esc(k)}: ${esc(v)}</span>`).join(' ')}</div><button class="btn sm" id="edit">${icon('edit')}Editar</button></div>
       ${t.can_manage_passcode ? `<div class="row" style="margin-top:8px">${t.has_device_passcode ? '<button class="btn sm" id="show-passcode">Mostrar clave</button><button class="btn sm" id="clear-passcode">Quitar clave</button>' : ''}${S.can_capture_passcode ? `<button class="btn sm" id="set-passcode">${t.has_device_passcode ? 'Cambiar clave' : 'Guardar clave'}</button>` : ''}</div>` : ''}
-      <h3>Chequeo antes de reparar</h3><div>${chk(t.pre_checklist)}</div>
+      <h3>Chequeo antes de reparar</h3><div>${chk(t.pre_checklist)} <button class="btn sm" id="pre">Editar</button></div>
       <h3 style="margin-top:10px">Chequeo después de reparar</h3><div>${chk(t.post_checklist)} <button class="btn sm" id="post">Registrar</button></div>
     </div>
     <div class="card"><div class="row" style="justify-content:space-between"><h2>Repuestos y mano de obra</h2><div class="row"><button class="btn sm" id="addpart">+ Repuesto</button><button class="btn sm" id="addlabor">+ Mano de obra</button></div></div>
-      ${t.items.length ? `<table><tr><th>Descripción</th><th class="right">Cantidad</th><th class="right">Precio</th><th></th></tr>${t.items.map((i) => `<tr><td>${esc(i.description)} <span class="pill">${esc(label('kind', i.kind))}</span></td><td class="right">${i.qty}</td><td class="right">${money(i.qty * i.unit_price)}</td><td class="right">${t.invoice_id ? '' : `<button class="btn sm danger" data-rm="${i.id}">✕</button>`}</td></tr>`).join('')}
+      ${t.items.length ? `<table class="ticket-lines"><tr><th>Descripción</th><th class="right">Cantidad</th><th class="right">Precio</th><th></th></tr>${t.items.map((i) => `<tr><td>${esc(i.description)} <span class="pill">${esc(label('kind', i.kind))}</span></td><td class="right">${i.qty}</td><td class="right">${money(i.qty * i.unit_price)}${i.qty !== 1 ? `<div class="small muted">${money(i.unit_price)} c/u</div>` : ''}</td><td class="right nowrap">${t.invoice_id ? '' : `<button class="btn sm" data-line="${i.id}" aria-label="Editar ${esc(i.description)}">${icon('edit')}</button> <button class="btn sm danger" data-rm="${i.id}" aria-label="Quitar ${esc(i.description)}">✕</button>`}</td></tr>`).join('')}
         <tr><td colspan="2"><b>Total</b></td><td class="right"><b>${money(t.items_total)}</b></td><td></td></tr></table>` : `<div class="muted">Sin repuestos ni mano de obra. Presupuesto: ${money(t.estimate)}</div>`}
+      ${t.invoice_id ? '<p class="small muted">Esta OT ya tiene una venta. Para cambiar repuestos o precios, anula la venta primero.</p>' : ''}
     </div>
     <div class="card"><h2>Notas</h2><form id="nf"><textarea name="body" placeholder="Escribe una nota…" required></textarea>
       <div class="row" style="margin-top:6px">${sel('type', [['internal', 'Interna (solo personal)'], ['diagnostic', 'Diagnóstico (visible para el cliente)']], 'internal')}<button class="btn primary">Agregar nota</button></div></form>
@@ -1038,7 +1058,7 @@ async function pageTicket(el, id) {
       ${t.invoice_id ? '' : '<button class="btn sm" id="dadd" data-receipt-start style="margin-top:8px">+ Registrar abono</button>'}
       <button class="btn sm primary" data-receipt-retry hidden>Reintentar registro del abono</button>
       <div class="small muted" style="margin-top:6px">Los abonos se aplican automáticamente al crear la venta.</div></div>
-    <div class="card"><h2>Cliente</h2><a href="#/customers/${t.customer_id}"><b>${esc(t.customer_name)}</b></a><div class="muted">${esc(t.customer_phone)}<br>${esc(t.customer_email)}</div>
+    <div class="card"><div class="row" style="justify-content:space-between"><h2>Cliente</h2>${t.invoice_id ? '' : '<button class="btn sm" id="change-customer">Cambiar cliente</button>'}</div><a href="#/customers/${t.customer_id}"><b>${esc(t.customer_name)}</b></a><div class="muted">${esc(t.customer_phone)}<br>${esc(t.customer_email)}</div>
       <div class="hr"></div><h3>Enlace de seguimiento</h3>${trackUrl ? `<div class="code">${esc(shareUrl)}</div><p>Vence ${dt(t.tracking_expires_at)}</p><button class="btn sm" id="copy">Copiar</button> <a class="btn sm" target="_blank" rel="noopener noreferrer" href="${esc(shareUrl)}">Abrir</a>` : '<p>Enlace sin vigencia.</p>'} ${isRole('manager') ? `<button class="btn sm" data-track="renew">Renovar enlace</button> ${trackUrl ? '<button class="btn sm" data-track="revoke">Revocar enlace</button>' : ''}` : ''}</div>
     <div class="card"><h2>Condiciones y firma</h2>${t.signature ? `<img class="sig-img" src="${esc(t.signature)}" alt="Firma"><div class="small muted">Aceptado ${dt(t.terms_accepted_at)}</div><p>${esc(t.accepted_terms ?? 'Esta firma antigua no tiene una copia verificable de las condiciones aceptadas.')}</p><button class="btn" id="sign">Capturar nueva firma</button>` : `<p class="small muted">${esc(S.terms)}</p><button class="btn" id="sign">Capturar firma</button>`}</div>
     ${notifications.length ? `<div class="card"><h2>Avisos</h2><ul>${notifications.map((n) => `<li>${dt(n.created_at)} · ${esc({ email: 'Correo', sms: 'SMS', webhook: 'Webhook de aviso', integration: 'Webhook de integración' }[n.channel])} · ${n.state === 'accepted' ? 'Aceptado por el proveedor' : n.state === 'failed' ? 'Falló' : 'Pendiente'}${n.error ? ` · ${esc(n.error)}` : ''}${n.state === 'failed' && isRole('manager') ? ` <button class="btn sm" data-retry-notice="${esc(n.id)}">Reintentar aviso</button>` : ''}</li>`).join('')}</ul></div>` : ''}
@@ -1085,14 +1105,19 @@ async function pageTicket(el, id) {
     const m = modal(`<h2>Chequeo después de reparar</h2><form id="pf"><div class="checks">${S.checklist.map((c, i) => `<label class="check"><input type="checkbox" name="c${i}" ${t.post_checklist[c] ? 'checked' : ''}> ${esc(c)}</label>`).join('')}</div><div style="margin-top:12px"><button class="btn primary">Guardar</button></div></form>`);
     $('#pf', m).onsubmit = act(async (e) => { const f = form(e.target); const post_checklist = {}; S.checklist.forEach((c, i) => (post_checklist[c] = f['c' + i])); await PUT('/tickets/' + t.id, { post_checklist }); closeModal(); reload(); });
   };
-  $('#edit').onclick = act(async () => {
+  const openEditor = (section) => act(async () => {
     const catalog = await GET('/ticket-options');
-    if (!el.isConnected) return;
-    const m = modal(`<h2>Editar equipo</h2><form id="ef"><div class="grid g2">${catalogField('brand')}${catalogField('model')}${field('IMEI / Número de serie', inp('serial', t.serial))}${field('Presupuesto', inp('estimate', t.estimate, 'type="number" min="0" step="1"'))}${field('Prioridad', sel('priority', Object.entries(LABELS.priority), t.priority))}${catalogField('repair')}${customInputs(t.custom)}</div>${field('Problema', `<textarea name="issue">${esc(t.issue)}</textarea>`)}<button class="btn primary">Guardar</button></form>`);
-    const edit = $('#ef', m);
-    const choices = bindTicketCatalog(edit, catalog, { brand: t.brand, model: t.model, repair: t.repair_type, device_type: t.device_type });
-    edit.onsubmit = act(async (e) => { const f = form(e.target); await PUT('/tickets/' + t.id, { ...f, brand: choices.current('brand'), model: choices.current('model'), repair_type: choices.current('repair'), custom: { ...(t.custom || {}), ...readCustom(e.target) } }); closeModal(); await reload(); });
+    if (el.isConnected) editTicketOrder(t, { users, catalog, reload, section });
   });
+  $('#edit-order', el).onclick = openEditor('device');
+  $('#edit', el).onclick = openEditor('device');
+  $('#pre', el).onclick = openEditor('checklist');
+  if ($('#change-customer', el)) $('#change-customer', el).onclick = openEditor('customer');
+  $$('[data-line]', el).forEach((b) => (b.onclick = () => {
+    const line = t.items.find((i) => i.id === Number(b.dataset.line));
+    const m = modal(`<h2>Editar línea</h2><form id="lef">${field('Descripción', inp('description', line.description, 'required maxlength="200"'))}<div class="grid g2">${field('Cantidad', inp('qty', line.qty, 'type="number" min="0.01" step="any" required inputmode="decimal"'))}${field('Precio unitario (CLP)', inp('unit_price', line.unit_price, 'type="number" min="0" step="1" required inputmode="numeric"'))}</div>${line.item_id && line.kind !== 'labor' ? '<p class="small muted">Si cambias la cantidad, el stock del repuesto se ajusta solo.</p>' : ''}<div class="row"><button class="btn primary">Guardar cambios</button><button type="button" class="btn" data-action="close-modal">Cancelar</button></div></form>`);
+    $('#lef', m).onsubmit = act(async (e) => { await PUT(`/tickets/${t.id}/items/${line.id}`, form(e.target)); closeModal(); toast('Línea actualizada'); await reload(); });
+  }));
   if ($('#show-passcode', el)) $('#show-passcode', el).onclick = act(async () => {
     const { passcode } = await POST(`/device-passcodes/${t.id}/reveal`);
     if (!el.isConnected) return;
@@ -1124,6 +1149,101 @@ async function pageTicket(el, id) {
   if ($('#sign')) $('#sign').onclick = () => signaturePad(async (dataUrl) => { await PUT('/tickets/' + t.id, { signature: dataUrl, accepted_terms: S.terms }); reload(); });
   $('#plabel').onclick = () => printHTML(ticketLabel(t), 'label');
   $('#preceipt').onclick = () => printHTML(ticketReceipt(t, shareUrl));
+}
+// One place to correct everything captured at intake: customer, device, problem, budget, delivery and reception check.
+function editTicketOrder(t, { users, catalog, reload, section = 'device' }) {
+  // Older orders may store the Spanish label ("Celular") instead of the internal value ("Phone").
+  const deviceKey = Object.hasOwn(LABELS.device, t.device_type) ? t.device_type
+    : Object.keys(LABELS.device).find((k) => LABELS.device[k].toLowerCase() === String(t.device_type || '').toLowerCase());
+  const knownDevice = !!deviceKey && deviceKey !== 'Other';
+  const deviceValue = knownDevice ? deviceKey : (t.device_type ? 'Other' : 'Phone');
+  const sections = [['customer', 'Cliente'], ['device', 'Equipo'], ['issue', 'Problema'], ['budget', 'Presupuesto y entrega'], ...(S.checklist.length ? [['checklist', 'Chequeo de recepción']] : [])];
+  const m = modal(`<h2>Editar orden ${esc(t.number)}</h2>
+    <nav class="edit-jump" aria-label="Secciones de la orden">${sections.map(([key, name]) => `<button type="button" class="btn sm" data-jump="${key}">${name}</button>`).join('')}</nav>
+    <form id="eo" class="order-editor" novalidate>
+      <section data-section="customer"><h3>Cliente</h3>
+        <div id="eo-customer"></div>
+        ${t.invoice_id ? '<p class="small muted">La OT ya tiene una venta. Anula la venta para cambiar el cliente.</p>' : ''}
+      </section>
+      <section data-section="device"><h3>Equipo</h3><div class="grid g3">
+        <div>${field('Tipo de equipo', sel('device_type', Object.entries(LABELS.device), deviceValue))}<div class="catalog-other" id="eo-other-device" ${deviceValue === 'Other' ? '' : 'hidden'}>${field('Otro tipo de equipo', inp('device_other', knownDevice ? '' : t.device_type, `maxlength="100" ${deviceValue === 'Other' ? 'required' : 'disabled'}`))}</div></div>
+        ${catalogField('brand')}${catalogField('model')}
+        ${field('IMEI / Número de serie', inp('serial', t.serial))}
+        ${field('Prioridad', sel('priority', Object.entries(LABELS.priority), t.priority))}
+        ${customInputs(t.custom)}</div>
+      </section>
+      <section data-section="issue"><h3>Problema</h3>
+        ${field('Problema y detalles que informó el cliente', `<textarea name="issue" rows="4">${esc(t.issue)}</textarea>`)}
+      </section>
+      <section data-section="budget"><h3>Presupuesto y entrega</h3><div class="grid g2">
+        ${catalogField('repair')}
+        ${field('Presupuesto (CLP)', inp('estimate', t.estimate, 'type="number" min="0" step="1" inputmode="numeric"'))}
+        ${field('Fecha estimada de entrega', inp('due_date', t.due_date || '', 'type="date"'))}
+        ${field('Garantía (días)', inp('warranty_days', t.warranty_days, 'type="number" min="0" step="1" inputmode="numeric"'))}
+        ${isRole('manager') ? field('Asignada a', sel('assigned_to', [['', 'Sin asignar'], ...users.filter((u) => u.active || u.id === t.assigned_to).map((u) => [u.id, u.name])], t.assigned_to || '')) : ''}
+      </div>${t.items.length ? '<p class="small muted">La venta usa los repuestos y la mano de obra de la OT. Cambia sus precios en «Repuestos y mano de obra».</p>' : ''}</section>
+      ${S.checklist.length ? `<section data-section="checklist"><h3>Chequeo de recepción</h3><div class="checks">${S.checklist.map((c, i) => `<label class="check"><input type="checkbox" name="pre_${i}" ${t.pre_checklist[c] ? 'checked' : ''}> ${esc(c)}</label>`).join('')}</div></section>` : ''}
+      <div class="form-actions editor-actions"><button type="button" class="btn" data-action="close-modal">Cancelar</button><button class="btn primary">${icon('check')}Guardar cambios</button></div>
+    </form>`, { wide: true });
+  const edit = $('#eo', m);
+  const choices = bindTicketCatalog(edit, catalog, { brand: t.brand, model: t.model, repair: t.repair_type, device_type: deviceValue });
+  let customer = { id: t.customer_id, name: t.customer_name, phone: t.customer_phone, email: t.customer_email };
+  const showCustomer = () => {
+    const box = $('#eo-customer', m);
+    box.innerHTML = `<div class="customer-selected"><span class="ticket-icon">${icon('users')}</span><div><b>${esc(customer.name)}</b><small>${esc([customer.phone, customer.email].filter(Boolean).join(' · '))}</small></div>${t.invoice_id ? '' : '<button type="button" class="btn sm" id="eo-change">Cambiar</button>'}</div>${customer.id !== t.customer_id ? '<p class="small muted">Se cambiará el cliente al guardar. Los abonos siguen en esta OT.</p>' : ''}`;
+    if ($('#eo-change', box)) $('#eo-change', box).onclick = () => {
+      customerPicker(box, (c) => {
+        customer = { id: c.id, name: `${c.first_name} ${c.last_name || ''}`.trim(), phone: c.phone, email: c.email };
+        m.closest('dialog').dataset.dirty = '1';
+        showCustomer();
+      }, { nested: true });
+      box.insertAdjacentHTML('beforeend', '<button type="button" class="btn sm" id="eo-keep">Mantener cliente actual</button>');
+      $('#eo-keep', box).onclick = showCustomer;
+      $('#cq', box).focus();
+    };
+  };
+  showCustomer();
+  edit.elements.device_type.onchange = () => {
+    const other = edit.elements.device_type.value === 'Other';
+    $('#eo-other-device', m).hidden = edit.elements.device_other.disabled = !other;
+    edit.elements.device_other.required = other;
+    choices.refreshModel();
+    if (other) edit.elements.device_other.focus();
+  };
+  $$('[data-jump]', m).forEach((b) => (b.onclick = () => {
+    const target = $(`[data-section="${b.dataset.jump}"]`, m);
+    target.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+    $('input:not([type=hidden]):not([disabled]), select, textarea, button', target)?.focus({ preventScroll: true });
+  }));
+  const start = $(`[data-section="${section}"]`, m);
+  if (start && section !== 'device') requestAnimationFrame(() => start.scrollIntoView({ block: 'start' }));
+  edit.onsubmit = act(async (e) => {
+    const invalid = $(':is(input, select, textarea):invalid:not([disabled])', edit);
+    if (invalid) { invalid.reportValidity(); return; }
+    const f = form(e.target);
+    if (f.estimate == null && edit.elements.estimate.value.trim()) { edit.elements.estimate.focus(); throw new Error('Revisa el presupuesto: usa solo números'); }
+    const patch = {
+      device_type: f.device_type === 'Other' ? f.device_other.trim() || 'Other' : f.device_type,
+      brand: choices.current('brand'), model: choices.current('model'), serial: f.serial.trim(), priority: f.priority,
+      issue: f.issue.trim(), repair_type: choices.current('repair'), estimate: f.estimate ?? 0, due_date: f.due_date || null,
+      warranty_days: f.warranty_days ?? t.warranty_days,
+      // Configured fields come from the form (so they can be cleared); older keys no longer configured are kept.
+      custom: { ...Object.fromEntries(Object.entries(t.custom || {}).filter(([k]) => !(S.ticket_custom_fields || []).includes(k))), ...readCustom(e.target) },
+    };
+    // Only send the reception check when a box changed, so an untouched order keeps "Sin registro".
+    if (S.checklist.some((c, i) => !!f['pre_' + i] !== !!t.pre_checklist[c])) {
+      patch.pre_checklist = { ...t.pre_checklist, ...Object.fromEntries(S.checklist.map((c, i) => [c, !!f['pre_' + i]])) };
+    }
+    if (isRole('manager')) patch.assigned_to = f.assigned_to ? Number(f.assigned_to) : null;
+    if (customer.id !== t.customer_id) {
+      if (!confirm(`¿Cambiar el cliente de la orden a ${customer.name}?`)) return;
+      patch.customer_id = customer.id;
+    }
+    await PUT('/tickets/' + t.id, patch);
+    closeModal();
+    toast('Orden actualizada');
+    await reload();
+  });
 }
 function ticketLabel(t) {
   return `<div style="font-family:monospace;padding:4mm"><div style="font-size:20px;font-weight:700">${esc(t.number)}</div><div>${esc(t.customer_name)} ${esc(t.customer_phone)}</div><div>${esc(t.brand)} ${esc(t.model)}</div><div>${esc((t.issue || '').slice(0, 60))}</div><div>Entrega estimada: ${d(t.due_date)}</div></div>`;
@@ -1430,6 +1550,8 @@ async function pagePrices(el) {
   const manage = isRole('manager');
   const fold = (value) => String(value ?? '').trim().toLocaleLowerCase('es-CL').normalize('NFD').replace(/\p{M}/gu, '');
   const modelKey = (p) => JSON.stringify([fold(p.brand), fold(p.model)]);
+  // "Any brand" is stored empty; the filter needs a value that differs from "all brands".
+  const brandKey = (brand) => fold(brand) || anyChoice;
   const byId = (id) => rows.find((p) => p.id === Number(id));
   const byModel = (a, b) => a.brand.localeCompare(b.brand, 'es-CL') || a.model.localeCompare(b.model, 'es-CL', { numeric: true });
   const state = { service: '', brand: '', model: '' };
@@ -1489,7 +1611,7 @@ async function pagePrices(el) {
       models.get(key).prices.push(p);
     }
     const brands = [...new Map(prices.map((p) => [fold(p.brand), p.brand])).values()].sort((a, b) => a.localeCompare(b, 'es-CL'));
-    if (state.brand && !brands.some((b) => fold(b) === state.brand)) state.brand = '';
+    if (state.brand && !brands.some((b) => brandKey(b) === state.brand)) state.brand = '';
     if (state.model && !models.has(state.model)) state.model = '';
     const cheapest = prices.length ? Math.min(...prices.map((p) => p.price)) : 0;
     const published = prices.filter((p) => p.published).length;
@@ -1501,7 +1623,7 @@ async function pagePrices(el) {
         ${manage ? `<button class="btn primary" id="add-here">${icon('plus')}Agregar modelo y precio</button>` : ''}
       </header>
       ${prices.length ? `<div class="price-filters">
-        ${field('Marca', `<select id="brand-filter"><option value="">Todas las marcas</option>${brands.map((b) => `<option value="${esc(fold(b))}" ${fold(b) === state.brand ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select>`)}
+        ${field('Marca', `<select id="brand-filter"><option value="">Todas las marcas</option>${brands.map((b) => `<option value="${esc(brandKey(b))}" ${brandKey(b) === state.brand ? 'selected' : ''}>${esc(anyBrand(b))}</option>`).join('')}</select>`)}
         ${field('Buscar modelo', '<input type="search" id="model-filter" placeholder="Ej. iPhone 13 o A54" autocomplete="off">')}
       </div>
       <div class="price-browser">
@@ -1518,13 +1640,13 @@ async function pagePrices(el) {
     function drawList() {
       const words = fold(queryInput.value).split(/\s+/).filter(Boolean);
       const visible = [...models.values()]
-        .filter((m) => (!state.brand || fold(m.brand) === state.brand) && words.every((w) => fold(`${m.brand} ${m.model} ${m.prices.map((p) => p.variant).join(' ')}`).includes(w)))
+        .filter((m) => (!state.brand || brandKey(m.brand) === state.brand) && words.every((w) => fold(`${anyBrand(m.brand)} ${anyModel(m.model)} ${m.prices.map((p) => p.variant).join(' ')}`).includes(w)))
         .sort(byModel);
       listBox.innerHTML = visible.length ? visible.map((m) => {
         const from = Math.min(...m.prices.map((p) => p.price));
         const live = m.prices.some((p) => p.published);
         return `<button type="button" role="listitem" class="price-model" data-model="${esc(m.key)}" aria-current="${m.key === state.model}">
-          <span><strong>${esc(m.model)}</strong><small>${esc(m.brand)} · ${m.prices.length === 1 ? '1 opción' : `${m.prices.length} opciones`}${live ? '' : ' · Solo taller'}</small></span>
+          <span><strong>${esc(m.brand ? anyModel(m.model) : 'Cualquier marca y modelo')}</strong><small>${esc(anyBrand(m.brand))} · ${m.prices.length === 1 ? '1 opción' : `${m.prices.length} opciones`}${live ? '' : ' · Solo taller'}</small></span>
           <span class="price-from"><small>desde</small>${money(from)}</span>${icon('right')}</button>`;
       }).join('') : '<div class="empty">No encontramos modelos con ese filtro.</div>';
       for (const button of $$('[data-model]', listBox)) button.onclick = () => { state.model = button.dataset.model; drawList(); drawDetail(true); };
@@ -1538,7 +1660,7 @@ async function pagePrices(el) {
       }
       const options = [...m.prices].sort((a, b) => a.price - b.price);
       detail.innerHTML = `<button type="button" class="btn sm price-back" id="back-models">${icon('back')}Volver a modelos</button>
-        <div class="price-detail-head"><div><small class="muted">${esc(m.brand)} · ${esc(service.name)}</small><h3 tabindex="-1">${esc(m.model)}</h3></div>
+        <div class="price-detail-head"><div><small class="muted">${esc(anyBrand(m.brand))} · ${esc(service.name)}</small><h3 tabindex="-1">${esc(m.brand ? anyModel(m.model) : 'Cualquier marca y modelo')}</h3></div>
           ${manage ? `<button class="btn" data-add-variant="${options[0].id}">${icon('plus')}Agregar opción</button>` : ''}</div>
         <div class="price-options">${options.map((p) => `<article class="price-option">
           <div class="price-option-main"><strong>${esc(p.variant || 'Precio base')}</strong>
@@ -1559,7 +1681,7 @@ async function pagePrices(el) {
     queryInput.oninput = drawList;
     // On wide screens the detail sits beside the list, so open the first model instead of an empty panel.
     if (!state.model && !matchMedia('(max-width: 860px)').matches) {
-      state.model = [...models.values()].filter((m) => !state.brand || fold(m.brand) === state.brand)
+      state.model = [...models.values()].filter((m) => !state.brand || brandKey(m.brand) === state.brand)
         .sort(byModel)[0]?.key || '';
     }
     drawList();
@@ -1601,10 +1723,11 @@ async function pagePrices(el) {
     const deviceType = p?.device_type ?? (group && !knownPhone ? group.device_type : 'Phone');
     const parts = items.map((item) => [item.id, item.name]);
     if (p?.item_id && !items.some((item) => item.id === p.item_id)) parts.unshift([p.item_id, p.part_name]);
-    const m = modal(`<h2>${p ? 'Editar precio' : addingOption ? `Agregar opción · ${esc(group.model)}` : 'Agregar precio de reparación'}</h2>
+    const m = modal(`<h2>${p ? 'Editar precio' : addingOption ? `Agregar opción · ${esc(group.brand ? anyModel(group.model) : 'Cualquier marca y modelo')}` : 'Agregar precio de reparación'}</h2>
       <form><div class="grid g2">
         ${field('Tipo de equipo', sel('device_type', [['Phone', 'Celular'], ['', 'Otro tipo de equipo']], deviceType))}
         ${catalogField('repair', { required: true })}${catalogField('brand', { required: true })}${catalogField('model', { required: true })}
+        <p class="small muted price-any-hint">¿El precio no depende del equipo, como un baño químico? Elige «Cualquier marca» o «Cualquier modelo».</p>
         ${field('Tipo de repuesto', inp('variant', p?.variant, `maxlength="100" placeholder="Ej. OLED alternativo" list="price-variant-options" ${addingOption ? 'required autofocus' : ''}`))}
         <datalist id="price-variant-options">${['Original', 'Original reacondicionado', 'OLED alternativo', 'Incell alternativo', 'LCD alternativo', 'Alternativa compatible'].map((v) => `<option value="${esc(v)}"></option>`).join('')}</datalist>
         ${field('Precio final (CLP)', inp('price', p?.price, 'type="number" min="0" required'))}
@@ -1616,7 +1739,7 @@ async function pagePrices(el) {
       <p class="muted small">El cliente verá el tipo de repuesto y el precio de la reparación.</p></div>
       <button class="btn primary">Guardar precio</button></form>`);
     const f = $('form', m);
-    const choices = bindTicketCatalog(f, catalog, { brand: group?.brand, model: group?.model, repair: group?.repair || defaults.repair });
+    const choices = bindTicketCatalog(f, catalog, { brand: group ? group.brand || anyChoice : undefined, model: group ? group.model || anyChoice : undefined, repair: group?.repair || defaults.repair }, { allowAny: true });
     function publication() {
       const phone = f.elements.device_type.value === 'Phone';
       const visible = f.elements.published;

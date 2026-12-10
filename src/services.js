@@ -468,12 +468,14 @@ function savePrice(data, id = null) {
     if (!current) throw notFound('Precio no encontrado');
     const price = { ...current, ...data };
     const fields = ['brand', 'model', 'repair', 'variant', 'device_type', 'price', 'item_id', 'minutes', 'warranty_days', 'published'];
+    // An empty brand means "any brand" and an empty model "any model" (e.g. a liquid-damage cleaning).
     for (const field of ['brand', 'model', 'repair', 'variant']) {
       price[field] = typeof price[field] === 'string' ? price[field].trim() : '';
-      if ((field !== 'variant' && !price[field]) || price[field].length > 100 || /[\r\n]/.test(price[field])) {
+      if ((field === 'repair' && !price[field]) || price[field].length > 100 || /[\r\n]/.test(price[field])) {
         throw new AppError('Revisa la marca, el modelo, la reparación y el tipo de repuesto');
       }
     }
+    if (!price.brand && price.model) throw new AppError('Para cualquier marca, elige también cualquier modelo');
     price.device_type ??= '';
     if (!['', 'Phone'].includes(price.device_type)) throw new AppError('Selecciona un tipo de equipo válido');
     for (const [field, label] of [['price', 'El precio'], ['minutes', 'El tiempo'], ['warranty_days', 'La garantía']]) {
@@ -515,25 +517,49 @@ function importPhonePrices({ published = false } = {}) {
 
 function publicPhonePrices() {
   const { store_name, store_phone, store_address } = getSettings();
-  return {
-    store: { name: store_name, phone: store_phone, address: store_address },
-    prices: all(`SELECT brand, model, repair, variant, price, minutes, warranty_days FROM price_list
-      WHERE published = 1 AND device_type = 'Phone' ORDER BY brand, model, repair, price, variant`),
-  };
+  const rows = all(`SELECT brand, model, repair, variant, price, minutes, warranty_days FROM price_list
+      WHERE published = 1 AND device_type = 'Phone' ORDER BY brand, model, repair, price, variant`);
+  return { store: { name: store_name, phone: store_phone, address: store_address }, prices: expandAnyDevice(rows) };
 }
+// The public quoter asks for brand and model first, so a price for any brand or any model is listed
+// under each known phone. A price for that exact model and repair wins over the general one.
+function expandAnyDevice(rows) {
+  const fold = (v) => String(v).trim().toLocaleLowerCase('es-CL');
+  const specific = rows.filter((p) => p.brand && p.model);
+  const general = rows.filter((p) => !p.brand || !p.model);
+  if (!general.length) return rows;
+  const devices = new Map();
+  for (const d of [...specific.map((p) => ({ brand: p.brand, model: p.model })), ...standardModels.map((m) => ({ brand: m.brand, model: m.name }))]) {
+    const key = fold(d.brand) + '\n' + fold(d.model);
+    if (!devices.has(key)) devices.set(key, d);
+  }
+  const priced = new Set(specific.map((p) => [p.brand, p.model, p.repair].map(fold).join('\n')));
+  const added = general.flatMap((g) => [...devices.values()]
+    .filter((d) => (!g.brand || fold(d.brand) === fold(g.brand)) && !priced.has([d.brand, d.model, g.repair].map(fold).join('\n')))
+    .map((d) => ({ ...g, brand: d.brand, model: d.model })));
+  const order = new Intl.Collator('es-CL', { numeric: true });
+  return [...specific, ...added].sort((a, b) => order.compare(a.brand, b.brand) || order.compare(a.model, b.model)
+    || order.compare(a.repair, b.repair) || a.price - b.price || order.compare(a.variant, b.variant));
+}
+const deviceName = (p) => p.brand ? `${p.brand} ${p.model || '(cualquier modelo)'}` : 'Cualquier marca y modelo';
 
 function quoteRepair({ device = '', repair = '' }) {
   const fold = (s) => s.trim().toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
   const words = fold(`${device} ${repair}`).split(/\s+/).filter((w) => w.length > 1);
   const exactModel = (p) => [p.model, `${p.brand} ${p.model}`].some((name) => fold(name) === fold(device));
+  const deviceWords = fold(device).split(/\s+/).filter((w) => w.length > 1);
+  const repairWords = fold(repair).split(/\s+/).filter((w) => w.length > 1);
   const rows = listPrices().filter((p) => {
     const hay = fold(`${p.brand} ${p.model} ${p.repair} ${p.variant}`);
-    return words.every((w) => hay.includes(w));
-  }).sort((a, b) => Number(exactModel(b)) - Number(exactModel(a)));
+    if (p.brand && p.model) return words.every((w) => hay.includes(w));
+    // A price for any model of a brand fits when the device names that brand; any brand fits every device.
+    const deviceFits = !p.brand || !deviceWords.length || deviceWords.some((w) => fold(p.brand).includes(w));
+    return deviceFits && repairWords.every((w) => hay.includes(w));
+  }).sort((a, b) => Number(exactModel(b)) - Number(exactModel(a)) || Number(!!b.model) - Number(!!a.model));
   const s = getSettings();
   return {
     matches: rows.slice(0, 10).map((p) => ({
-      device: `${p.brand} ${p.model}`, repair: p.repair, price: p.price, currency: s.currency,
+      device: deviceName(p), repair: p.repair, price: p.price, currency: s.currency,
       ...(p.variant ? { variant: p.variant } : {}),
       est_minutes: p.minutes, warranty_days: p.warranty_days,
       part_in_stock: p.item_id ? (p.part_stock || 0) > 0 : null,
@@ -654,14 +680,33 @@ function checkTicketFields(data) {
   for (const k of ['device_type', 'brand', 'model', 'serial', 'issue', 'repair_type']) if (k in data && data[k] != null) data[k] = String(data[k]);
   if ('signature' in data && data.signature && !/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(data.signature)) throw new AppError('La imagen de la firma debe estar en formato PNG');
 }
+// Names used in the order history when someone edits an order after intake.
+const EDIT_LABELS = {
+  device_type: 'tipo de equipo', brand: 'marca', model: 'modelo', serial: 'IMEI o serie', issue: 'problema',
+  estimate: 'presupuesto', warranty_days: 'garantía', pre_checklist: 'chequeo de recepción', repair_type: 'servicio',
+  custom: 'datos adicionales', priority: 'prioridad', due_date: 'fecha de entrega',
+};
 function updateTicket(id, data, actor) {
   const t = getTicket(id);
   const s = getSettings();
-  const f = ['priority', 'assigned_to', 'due_date', 'device_type', 'brand', 'model', 'serial', 'issue', 'estimate', 'warranty_days', 'pre_checklist', 'post_checklist', 'repair_type', 'custom'];
+  const f = ['customer_id', 'priority', 'assigned_to', 'due_date', 'device_type', 'brand', 'model', 'serial', 'issue', 'estimate', 'warranty_days', 'pre_checklist', 'post_checklist', 'repair_type', 'custom'];
   checkTicketFields(data);
   if ('assigned_to' in data && data.assigned_to !== t.assigned_to && (!actor?.id || actor.role === 'tech')) {
     throw new AppError('Pide a un encargado que cambie el técnico asignado', 403);
   }
+  let customer = null;
+  if ('customer_id' in data) {
+    data.customer_id = int(data.customer_id);
+    if (data.customer_id === t.customer_id) delete data.customer_id;
+    else {
+      customer = get("SELECT TRIM(COALESCE(first_name, '') || ' ' || COALESCE(last_name, '')) AS name FROM customers WHERE id = ?", data.customer_id);
+      if (!customer) throw notFound('Cliente no encontrado');
+      // The sale, its deposits and any store credit already belong to the original customer.
+      if (t.invoice_id) throw new AppError('Anula la venta asociada a la OT antes de cambiar el cliente');
+    }
+  }
+  const same = (k) => JSON.stringify(k.endsWith('checklist') || k === 'custom' ? data[k] || {} : data[k] ?? null) === JSON.stringify(t[k] ?? (k === 'custom' ? {} : null));
+  const edited = Object.keys(EDIT_LABELS).filter((k) => k in data && !same(k)).map((k) => EDIT_LABELS[k]);
   return tx(() => {
     // Blank values from older edit forms must leave the stored code alone.
     if (data.passcode != null && data.passcode !== '') devicePasscodes.save(t, actor, s, data.passcode);
@@ -670,6 +715,11 @@ function updateTicket(id, data, actor) {
       run(`UPDATE tickets SET ${sets.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`,
         ...sets.map((k) => (k.endsWith('checklist') || k === 'custom' ? JSON.stringify(data[k] || {}) : data[k] ?? null)), now(), t.id);
     }
+    if (customer) {
+      addNote({ ticket_id: t.id, type: 'system', body: `Cliente cambiado de ${String(t.customer_name ?? '').trim() || 'cliente anterior'} a ${customer.name}` }, actor);
+      audit(actor?.name, 'ticket.customer', { ticket: t.number, from: t.customer_id, to: data.customer_id });
+    }
+    if (edited.length) addNote({ ticket_id: t.id, type: 'system', body: `Orden editada: ${edited.join(', ')}` }, actor);
     if (data.signature) {
       if (!actor?.id || actor.api_key_id) throw new AppError('La firma requiere una sesión del taller', 403);
       if (data.accepted_terms !== s.terms) throw new AppError('Las condiciones cambiaron. Revísalas y vuelve a capturar la firma', 409);
@@ -734,6 +784,26 @@ function removeTicketItem({ ticket_id, line_id }, actor) {
     if (t.invoice_id) throw new AppError('Anula la venta asociada a la OT antes de cambiar repuestos o mano de obra');
     if (line.item_id && get("SELECT 1 FROM items WHERE id = ? AND kind <> 'service'", line.item_id)) adjustStock({ item_id: line.item_id, qty: line.qty, reason: 'Removed from repair', ref: t.number }, actor);
     run('DELETE FROM ticket_items WHERE id = ?', line_id);
+    return getTicket(ticket_id);
+  });
+}
+function updateTicketItem({ ticket_id, line_id, qty, unit_price, description }, actor) {
+  return tx(() => {
+    const line = get('SELECT * FROM ticket_items WHERE id = ? AND ticket_id = ?', line_id, ticket_id);
+    if (!line) throw notFound('Línea no encontrada');
+    const t = get('SELECT number, invoice_id FROM tickets WHERE id = ?', ticket_id);
+    if (t.invoice_id) throw new AppError('Anula la venta asociada a la OT antes de cambiar repuestos o mano de obra');
+    const nextQty = qty === undefined ? line.qty : posQty(qty);
+    const nextPrice = unit_price === undefined ? line.unit_price : money(unit_price);
+    if (!Number.isSafeInteger(nextPrice) || nextPrice < 0) throw new AppError('Ingresa un precio válido');
+    const text = description === undefined ? line.description : String(description).trim().slice(0, 200);
+    if (!text) throw new AppError('Ingresa una descripción');
+    // Stock follows the reserved quantity: more units take stock, fewer units give it back.
+    if (nextQty !== line.qty && line.item_id && get("SELECT 1 FROM items WHERE id = ? AND kind <> 'service'", line.item_id)) {
+      adjustStock({ item_id: line.item_id, qty: line.qty - nextQty, reason: nextQty > line.qty ? 'Used in repair' : 'Removed from repair', ref: t.number }, actor);
+    }
+    run('UPDATE ticket_items SET qty = ?, unit_price = ?, description = ? WHERE id = ?', nextQty, nextPrice, text, line.id);
+    run('UPDATE tickets SET updated_at = ? WHERE id = ?', now(), ticket_id);
     return getTicket(ticket_id);
   });
 }
@@ -820,18 +890,29 @@ function changeTracking(id, action, actor) {
 }
 
 function publicTicket(code, { showFirstName = false } = {}) {
-  const t = get(`SELECT id, customer_id, number, status, brand, model, device_type, estimate, due_date,
+  const t = get(`SELECT id, customer_id, number, status, brand, model, device_type, estimate, due_date, invoice_id,
     tracking_expires_at, tracking_revoked_at FROM tickets WHERE tracking_code = ?`, String(code || ''));
   if (!t) throw notFound('Orden de trabajo no encontrada');
   if (t.tracking_revoked_at || !(Date.parse(t.tracking_expires_at) > Date.now())) {
     throw new AppError('El enlace de seguimiento ya no está vigente', 410);
   }
   const s = getSettings();
+  // The customer sees what they paid and what is left. References and staff names stay inside the shop.
+  const inv = t.invoice_id ? get("SELECT id, total FROM invoices WHERE id = ? AND status <> 'void'", t.invoice_id) : null;
+  const payments = inv
+    ? all('SELECT method, amount, created_at AS at, deposit_id FROM payments WHERE invoice_id = ? AND allocation_released_at IS NULL ORDER BY id', inv.id)
+      .map((p) => ({ at: p.at, amount: money(p.amount), method: p.method, deposit: p.deposit_id != null }))
+    : all('SELECT method, amount, created_at AS at FROM ticket_deposits WHERE ticket_id = ? AND refunded_at IS NULL AND invoice_id IS NULL ORDER BY id', t.id)
+      .map((p) => ({ at: p.at, amount: money(p.amount), method: p.method, deposit: true }));
+  const itemsTotal = money(get('SELECT COALESCE(SUM(qty * unit_price), 0) AS v FROM ticket_items WHERE ticket_id = ?', t.id).v);
+  const total = inv ? money(inv.total) : itemsTotal || money(t.estimate);
+  const paid = money(payments.reduce((sum, p) => sum + p.amount, 0));
   return {
     number: t.number, status: t.status, statuses: s.ticket_statuses.filter((x) => x !== CANCELLED_STATUS),
     ...(showFirstName ? { customer_first_name: get('SELECT first_name FROM customers WHERE id = ?', t.customer_id)?.first_name } : {}),
     device: [t.brand, t.model].filter(Boolean).join(' ') || t.device_type,
-    estimate: t.estimate, due_date: t.due_date, expires_at: t.tracking_expires_at,
+    estimate: t.estimate, total, paid, balance: Math.max(0, total - paid), payments,
+    due_date: t.due_date, expires_at: t.tracking_expires_at,
     updates: all("SELECT body, created_at AS at FROM ticket_notes WHERE ticket_id = ? AND type = 'diagnostic' ORDER BY id DESC", t.id),
     store: { name: s.store_name, phone: s.store_phone, address: s.store_address, hours: s.store_hours },
   };
@@ -1469,7 +1550,7 @@ module.exports = {
   searchCustomers, getCustomer, saveCustomer, addStoreCredit,
   searchItems, countLowStock, getItem, saveItem, saveStockItem, recordItemPurchase, deleteItem, adjustStock, stockCount, addSerials,
   listPrices, savePrice, deletePrice, quoteRepair, importPhonePrices, publicPhonePrices, ticketOptions, addTicketOption,
-  listTickets, getTicket, createTicket, updateTicket, setTicketStatus, addNote, addTicketItem, removeTicketItem, publicTicket, changeTracking,
+  listTickets, getTicket, createTicket, updateTicket, setTicketStatus, addNote, addTicketItem, updateTicketItem, removeTicketItem, publicTicket, changeTracking,
   addDeposit, removeDeposit, ticketTimer, addManualTime, runningTimer, emit, WEBHOOK_EVENTS,
   createInvoice, ticketInvoicePreview, getInvoice, listInvoices, setInvoiceFolio, cleanFolio, recordPayment, voidInvoice,
   listPOs, getPO, createPO, setPOStatus, receivePO, partsOrderList,

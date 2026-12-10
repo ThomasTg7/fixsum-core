@@ -58,6 +58,19 @@
 .track-updates li + li { margin-top: 11px; padding-top: 11px; border-top: 1px solid var(--track-line); }
 .track-updates time { color: var(--track-accent); font-size: .875rem; }
 .track-updates p { white-space: pre-wrap; }
+.track-payment-list { margin: 0; padding: 0; list-style: none; }
+.track-payment-list li { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 9px 0; }
+.track-payment-list li + li { border-top: 1px solid var(--track-line); }
+.track-payment-list time { display: block; color: var(--muted); font-size: .875rem; }
+.track-payment-list strong { white-space: nowrap; }
+.track-totals { margin: 12px 0 0; padding-top: 12px; border-top: 1px solid var(--track-line); }
+.track-totals div { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; }
+.track-totals dt { color: var(--muted); }
+.track-totals dd { margin: 0; font-weight: 700; white-space: nowrap; }
+.track-totals .track-balance { margin-top: 6px; padding: 9px 11px; border-radius: 10px; background: var(--track-wash); }
+.track-totals .track-balance dt, .track-totals .track-balance dd { color: var(--track-accent); font-weight: 750; }
+.track-totals .track-balance.paid { background: var(--ok-soft); }
+.track-totals .track-balance.paid dt, .track-totals .track-balance.paid dd { color: var(--ok); }
 .track-contact-button { display: inline-flex; align-items: center; justify-content: center; min-height: 43px; padding: 8px 11px; margin: 10px 8px 0 0; border: 1px solid var(--track-line); border-radius: 10px; background: var(--track-wash); color: var(--track-accent); font: inherit; font-weight: 680; cursor: pointer; transition: transform .2s; }
 .track-contact-button:hover { transform: translateY(-2px); text-decoration: none; }
 .track-footer { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px; margin-top: 20px; color: var(--muted); font-size: .875rem; }

@@ -28,6 +28,23 @@ const icons = {
   money: icon('<rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.1m12 0h.1"/>'),
   check: icon('<path d="m5 12 4 4 10-10"/>'),
 };
+const methods = { cash: 'Efectivo', card: 'Tarjeta', transfer: 'Transferencia', store_credit: 'Saldo a favor', other: 'Otro medio' };
+const amount = (value) => esc(clp.format(Number(value) || 0));
+
+// Abonos and payments the shop recorded, with what is still owed.
+function paymentsCard(t) {
+  const list = Array.isArray(t.payments) ? t.payments : [];
+  if (!list.length && !(t.total > 0)) return '';
+  const rows = list.map((p) => `
+    <li><span><b>${p.deposit ? 'Abono' : 'Pago'}</b> · ${esc(Object.hasOwn(methods, p.method) ? methods[p.method] : 'Otro medio')}<time>${esc(formatted(String(p.at).replace(' ', 'T') + (String(p.at).includes('T') ? '' : 'Z'), dateTime))}</time></span><strong>${amount(p.amount)}</strong></li>`).join('');
+  return `<section class="track-card track-payments"><h2>Abonos y pagos</h2>
+    ${rows ? `<ul class="track-payment-list">${rows}</ul>` : '<p>Aún no hay abonos registrados.</p>'}
+    <dl class="track-totals">
+      ${t.total > 0 ? `<div><dt>Total de la reparación</dt><dd>${amount(t.total)}</dd></div>` : ''}
+      <div><dt>Pagado</dt><dd>${amount(t.paid)}</dd></div>
+      ${t.total > 0 ? `<div class="track-balance${t.balance > 0 ? '' : ' paid'}"><dt>${t.balance > 0 ? 'Saldo por pagar' : 'Sin saldo pendiente'}</dt><dd>${amount(t.balance)}</dd></div>` : ''}
+    </dl></section>`;
+}
 
 function render(t) {
   document.title = `${t.number} · ${t.store.name} · Fixsum`;
@@ -60,9 +77,10 @@ function render(t) {
           <h2>Detalles de tu orden</h2>
           <dl class="track-data">
             <div><dt>${icons.date} Entrega estimada</dt><dd>${esc(formatted(t.due_date + 'T15:00:00Z', date))}</dd></div>
-            <div><dt>${icons.money} Presupuesto</dt><dd>${t.estimate > 0 ? esc(clp.format(t.estimate)) : 'Por confirmar'}</dd></div>
+            <div><dt>${icons.money} Presupuesto</dt><dd>${(t.total ?? t.estimate) > 0 ? amount(t.total ?? t.estimate) : 'Por confirmar'}</dd></div>
           </dl>
         </section>
+        ${paymentsCard(t)}
         ${t.updates.length ? `<section class="track-card"><h2>Novedades del técnico</h2><ul class="track-updates">${t.updates.map((update) => `
           <li><time>${esc(formatted(update.at.replace(' ', 'T') + 'Z', dateTime))}</time><p>${esc(update.body)}</p></li>`).join('')}</ul></section>` : ''}
         <section class="track-card"><h2>Contacto del taller</h2>

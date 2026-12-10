@@ -77,13 +77,13 @@ function seedDemo(admin, tech = null) {
   const c3 = S.saveCustomer({ first_name: 'Camila', last_name: 'Rojas', phone: '+56 9 5550 0123', company: 'Clínica Dental Rojas' });
 
   const d = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
-  const t1 = S.createTicket({ customer_id: c1.id, device_type: 'Celular', brand: 'Apple', model: 'iPhone 13', serial: '356789101112131', issue: 'Pantalla quebrada, el táctil funciona', repair_type: 'Cambio de pantalla', estimate: 119990, due_date: d(1), assigned_to: tech?.id || admin.id }, admin);
+  const t1 = S.createTicket({ customer_id: c1.id, device_type: 'Phone', brand: 'Apple', model: 'iPhone 13', serial: '356789101112131', issue: 'Pantalla quebrada, el táctil funciona', repair_type: 'Cambio de pantalla', estimate: 119990, due_date: d(1), assigned_to: tech?.id || admin.id }, admin);
   S.addTicketItem({ ticket_id: t1.id, item_id: items[0].id }, admin);
   S.setTicketStatus({ ticket_id: t1.id, status: 'En reparación', notify_customer: false }, admin);
-  const t2 = S.createTicket({ customer_id: c2.id, device_type: 'Celular', brand: 'Samsung', model: 'Galaxy S23', issue: 'La pantalla quedó negra después de una caída', repair_type: 'Cambio de pantalla', estimate: 189990, due_date: d(-1) }, admin);
+  const t2 = S.createTicket({ customer_id: c2.id, device_type: 'Phone', brand: 'Samsung', model: 'Galaxy S23', issue: 'La pantalla quedó negra después de una caída', repair_type: 'Cambio de pantalla', estimate: 189990, due_date: d(-1) }, admin);
   S.addNote({ ticket_id: t2.id, type: 'diagnostic', body: 'La pantalla está dañada y el marco está en buen estado. Pedimos el repuesto.' }, admin);
   S.setTicketStatus({ ticket_id: t2.id, status: 'Esperando repuestos', notify_customer: false }, admin);
-  const t3 = S.createTicket({ customer_id: c3.id, device_type: 'Celular', brand: 'Apple', model: 'iPhone 12', issue: 'El equipo no carga', repair_type: 'Puerto de carga', estimate: 49990, due_date: d(0) }, admin);
+  const t3 = S.createTicket({ customer_id: c3.id, device_type: 'Phone', brand: 'Apple', model: 'iPhone 12', issue: 'El equipo no carga', repair_type: 'Puerto de carga', estimate: 49990, due_date: d(0) }, admin);
   S.addTicketItem({ ticket_id: t3.id, item_id: items[4].id }, admin);
   S.addTicketItem({ ticket_id: t3.id, description: 'Mano de obra de cambio de puerto de carga', unit_price: 30000 }, admin);
   S.setTicketStatus({ ticket_id: t3.id, status: S.READY_STATUS, notify_customer: false }, admin);

@@ -2190,3 +2190,82 @@ test('impuestos: los pagos de honorarios y sueldos se vinculan a su registro y n
     assert.throws(() => pay({ kind:'pago_sueldo', amount:1, payroll_id:9999, reference:'inexistente' }), /no encontrado/);
   `], { stdio: 'inherit' });
 });
+
+test('seguimiento: el cliente ve sus abonos, lo pagado y el saldo sin datos internos', async () => {
+  const customer = (await call('POST', '/api/customers', { first_name: 'Seguimiento abonos' })).body;
+  const order = (await call('POST', '/api/tickets', { customer_id: customer.id, estimate: 30000, deposit: { amount: 10000, method: 'transfer', reference: 'REF-INTERNA-77' } })).body;
+  const track = '/api/track/' + order.tracking_code;
+  let pub = (await call('GET', track, null, { cookie: '' })).body;
+  assert.deepEqual([pub.total, pub.paid, pub.balance], [30000, 10000, 20000]);
+  assert.equal(pub.payments.length, 1);
+  assert.deepEqual([pub.payments[0].amount, pub.payments[0].method, pub.payments[0].deposit], [10000, 'transfer', true]);
+  assert.doesNotMatch(JSON.stringify(pub), /REF-INTERNA-77|user_name|Owner/);
+  // After the sale the deposit shows as applied and new payments add up.
+  const sale = await call('POST', `/api/tickets/${order.id}/invoice`, { expected_balance: 20000, payments: [{ amount: 5000, method: 'cash' }] });
+  assert.equal(sale.status, 200, JSON.stringify(sale.body));
+  const inv = sale.body;
+  pub = (await call('GET', track, null, { cookie: '' })).body;
+  assert.deepEqual([pub.total, pub.paid, pub.balance, pub.payments.length], [30000, 15000, 15000, 2]);
+  assert.deepEqual(pub.payments.map((p) => p.deposit), [true, false]);
+  assert.equal((await call('POST', `/api/invoices/${inv.id}/void`, { reason: 'Prueba' })).status, 200);
+  pub = (await call('GET', track, null, { cookie: '' })).body;
+  assert.deepEqual([pub.paid, pub.payments.length], [10000, 1]);
+});
+
+test('ot: se puede corregir todo lo recepcionado y queda en el historial', async () => {
+  const first = (await call('POST', '/api/customers', { first_name: 'Cliente', last_name: 'Equivocado' })).body;
+  const second = (await call('POST', '/api/customers', { first_name: 'Cliente', last_name: 'Correcto' })).body;
+  const part = (await call('POST', '/api/items', { name: 'Batería editable', cost: 5000, price: 20000, stock: 5 })).body;
+  const order = (await call('POST', '/api/tickets', { customer_id: first.id, device_type: 'Phone', brand: 'Apple', model: 'iPhone 11', issue: 'No carga', estimate: 15000, warranty_days: 30, pre_checklist: { Enciende: false } })).body;
+  const path = '/api/tickets/' + order.id;
+  const edit = await call('PUT', path, { customer_id: second.id, device_type: 'Tablet', brand: 'Samsung', model: 'Tab S9', serial: 'SER-1', issue: 'Batería hinchada', estimate: 45000, warranty_days: 90, pre_checklist: { Enciende: true } });
+  assert.equal(edit.status, 200);
+  assert.deepEqual([edit.body.customer_id, edit.body.device_type, edit.body.model, edit.body.estimate, edit.body.warranty_days, edit.body.pre_checklist.Enciende],
+    [second.id, 'Tablet', 'Tab S9', 45000, 90, true]);
+  const history = edit.body.notes.map((n) => n.body).join('\n');
+  assert.match(history, /Cliente cambiado de Cliente Equivocado a Cliente Correcto/);
+  assert.match(history, /Orden editada: .*marca.*presupuesto/);
+  assert.equal((await call('PUT', path, { customer_id: 999999 })).status, 404);
+
+  // Lines can be corrected; stock follows the quantity.
+  const withPart = (await call('POST', path + '/items', { item_id: part.id, qty: 1 })).body;
+  const line = withPart.items[0];
+  const changed = await call('PUT', `${path}/items/${line.id}`, { qty: 3, unit_price: 18000, description: 'Batería original' });
+  assert.equal(changed.status, 200);
+  assert.deepEqual([changed.body.items[0].qty, changed.body.items[0].unit_price, changed.body.items[0].description, changed.body.items_total], [3, 18000, 'Batería original', 54000]);
+  assert.equal((await call('GET', '/api/items/' + part.id)).body.stock, 2);
+  await call('PUT', `${path}/items/${line.id}`, { qty: 2 });
+  assert.equal((await call('GET', '/api/items/' + part.id)).body.stock, 3);
+  assert.equal((await call('PUT', `${path}/items/${line.id}`, { qty: 0 })).status, 400);
+  assert.equal((await call('PUT', `${path}/items/${line.id}`, { unit_price: -5 })).status, 400);
+
+  // Once sold, lines and customer stay with the sale.
+  const inv = (await call('POST', path + '/invoice', { expected_balance: 36000 })).body;
+  assert.ok(inv.id);
+  assert.equal((await call('PUT', `${path}/items/${line.id}`, { qty: 1 })).status, 400);
+  assert.equal((await call('PUT', path, { customer_id: first.id })).status, 400);
+  assert.equal((await call('PUT', path, { customer_id: second.id, issue: 'Batería hinchada y no carga' })).status, 200);
+});
+
+test('precios: servicios para cualquier marca o cualquier modelo', async () => {
+  const anyPhone = await call('POST', '/api/prices', { device_type: 'Phone', brand: '', model: '', repair: 'Baño químico', variant: 'Limpieza completa', price: 25000, published: true });
+  assert.equal(anyPhone.status, 200);
+  const anySamsung = await call('POST', '/api/prices', { device_type: 'Phone', brand: 'Samsung', model: '', repair: 'Cambio de pin de carga', variant: 'Genérico', price: 18000, published: true });
+  assert.equal(anySamsung.status, 200);
+  assert.equal((await call('POST', '/api/prices', { brand: '', model: 'Galaxy S23', repair: 'Baño químico', price: 1 })).status, 400);
+  assert.equal((await call('POST', '/api/prices', { brand: 'Apple', model: 'iPhone 13', repair: '', price: 1 })).status, 400);
+
+  const pub = (await call('GET', '/api/quotes/phones', null, { cookie: '' })).body.prices;
+  assert.ok(pub.some((p) => p.brand === 'Apple' && p.model && p.repair === 'Baño químico'));
+  assert.ok(pub.some((p) => p.brand === 'Samsung' && p.model && p.repair === 'Cambio de pin de carga'));
+  assert.ok(!pub.some((p) => p.brand === 'Apple' && p.repair === 'Cambio de pin de carga'));
+  assert.ok(pub.every((p) => p.brand && p.model));
+
+  const quote = (await call('GET', '/api/quote?device=' + encodeURIComponent('Samsung A54') + '&repair=' + encodeURIComponent('baño químico'))).body;
+  assert.ok(quote.matches.some((m) => m.device === 'Cualquier marca y modelo' && m.price === 25000));
+  const pin = (await call('GET', '/api/quote?device=Samsung&repair=' + encodeURIComponent('pin de carga'))).body;
+  assert.ok(pin.matches.some((m) => m.device === 'Samsung (cualquier modelo)'));
+  const options = (await call('GET', '/api/ticket-options')).body;
+  assert.ok(!options.brands.includes(''));
+  assert.ok(!options.models.some((m) => !m.name || !m.brand));
+});

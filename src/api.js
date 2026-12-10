@@ -130,6 +130,7 @@ addTicket('POST', '/tickets/:id/notes', 'tech', (c) => {
 });
 addTicket('POST', '/tickets/:id/items', 'tech', (c) => S.addTicketItem({ ...c.body, ticket_id: c.id }, c.user));
 addTicket('POST', '/tickets/:id/new-item', 'manager', (c) => S.saveStockItem(c.body, c.user, c.id));
+addTicket('PUT', '/tickets/:id/items/:line', 'tech', (c) => S.updateTicketItem({ ...c.body, ticket_id: c.id, line_id: Number(c.params.line) }, c.user));
 addTicket('DELETE', '/tickets/:id/items/:line', 'tech', (c) => S.removeTicketItem({ ticket_id: c.id, line_id: Number(c.params.line) }, c.user));
 add('POST', '/tickets/:id/invoice', 'tech', (c) => S.createInvoice({ ...c.body, ticket_id: c.id }, c.user), toolOutputs.get_invoice);
 add('GET', '/tickets/:id/invoice-preview', 'tech', (c) => S.ticketInvoicePreview(c.id));
