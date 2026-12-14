@@ -495,9 +495,11 @@ body:has(.modal[open]) { overflow: hidden; }
 @keyframes enter-step { from { opacity: .3; transform: translateX(var(--step-offset, 10px)); } to { opacity: 1; transform: translateX(0); } }
 .catalog-other:not([hidden]), .purchase-fields:not([hidden]), .purchase-fields :is([data-taxable-purchase], [data-untaxed-purchase]):not([hidden]),
 #payment-details:not([hidden]), #partial-details:not([hidden]), details[open] > :not(summary) { animation: enter-sheet var(--enter) var(--ease) both; }
-select { transition: border-color var(--fast), background var(--fast); }
+select { max-width: 100%; transition: border-color var(--fast), background var(--fast); }
 select:focus { background-color: var(--surface); }
-@supports (appearance: base-select) {
+/* Touch screens keep the system picker (iOS and Android wheels or sheets): the styled
+   picker overflowed narrow screens and is harder to use with a finger. */
+@supports (appearance: base-select) { @media (hover: hover) and (pointer: fine) {
   select:not([multiple]), select:not([multiple])::picker(select) { appearance: base-select; }
   select::picker-icon { color: var(--muted); transition: rotate var(--enter) var(--ease); }
   select:open::picker-icon { rotate: 180deg; }
@@ -506,7 +508,7 @@ select:focus { background-color: var(--surface); }
   @starting-style { select:open::picker(select) { opacity: 0; translate: 0 -4px; } }
   select option { padding: 9px; border-radius: 8px; }
   select option:is(:hover, :focus-visible, :checked) { background: var(--brand-soft); }
-}
+} }
 .page-transition > .top h1, .page-transition > .loading-view { animation: enter-sheet var(--fast) var(--ease); }
 #tab .mono { white-space: normal; overflow-wrap: anywhere; }
 .auth .card, .pos-workspace :is(.pos-cart, .pos-catalog) { animation: enter-sheet var(--enter) var(--ease) both; }
