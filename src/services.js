@@ -768,9 +768,13 @@ function addTicketItem({ ticket_id, item_id = null, description, qty = 1, unit_p
     qty = posQty(qty);
     let item = null;
     if (item_id) { item = get('SELECT * FROM items WHERE id = ?', item_id); if (!item) throw notFound('Ítem no encontrado'); }
+    // Same limits as updateTicketItem, so a line can always be edited after it is added.
+    const price = money(unit_price ?? item?.price ?? 0);
+    if (!Number.isSafeInteger(price) || price < 0) throw new AppError('Ingresa un precio válido');
+    const text = (String(description ?? '').trim() || item?.name || 'Mano de obra').slice(0, 200);
     run('INSERT INTO ticket_items (ticket_id, item_id, description, qty, unit_price, unit_cost, kind, taxable, non_deductible_cost) VALUES (?,?,?,?,?,?,?,?,?)',
-      ticket_id, item_id, String(description || item?.name || 'Mano de obra'), qty,
-      Math.max(0, money(unit_price ?? item?.price ?? 0)), item?.cost ?? 0, kind || (item ? (item.kind === 'service' ? 'labor' : 'part') : 'labor'), item ? item.taxable : 1, item?.non_deductible_cost ?? 0);
+      ticket_id, item_id, text, qty,
+      price, item?.cost ?? 0, kind || (item ? (item.kind === 'service' ? 'labor' : 'part') : 'labor'), item ? item.taxable : 1, item?.non_deductible_cost ?? 0);
     // Parts are reserved from stock the moment they are attached to a repair.
     if (item && item.kind !== 'service') adjustStock({ item_id, qty: -qty, reason: 'Used in repair', ref: t.number }, actor);
     return getTicket(ticket_id);

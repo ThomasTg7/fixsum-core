@@ -1107,7 +1107,7 @@ async function pageTicket(el, id) {
     ? (name, qty) => editItem(null, reload, { ticketId: t.id, name, kind, qty }) : null });
   $('#addpart').onclick = () => pickForOrder('part');
   $('#addlabor').onclick = () => pickForOrder('service', () => {
-    const m = modal(`<h2>Agregar mano de obra</h2><form id="lf">${field('Descripción', inp('description', 'Mano de obra', 'required autofocus'))}${field('Precio', inp('unit_price', '', 'type="number" step="1" required'))}<button class="btn primary">Agregar</button></form>`);
+    const m = modal(`<h2>Agregar mano de obra</h2><form id="lf">${field('Descripción', inp('description', 'Mano de obra', 'required autofocus maxlength="200"'))}${field('Precio', inp('unit_price', '', 'type="number" min="0" step="1" required inputmode="numeric"'))}<button class="btn primary">Agregar</button></form>`);
     $('#lf', m).onsubmit = act(async (e) => { await POST(`/tickets/${t.id}/items`, { ...form(e.target), kind: 'labor' }); closeModal(); reload(); });
   });
   $('#post').onclick = () => {

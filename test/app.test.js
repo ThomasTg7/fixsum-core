@@ -2239,6 +2239,17 @@ test('ot: se puede corregir todo lo recepcionado y queda en el historial', async
   assert.equal((await call('PUT', `${path}/items/${line.id}`, { qty: 0 })).status, 400);
   assert.equal((await call('PUT', `${path}/items/${line.id}`, { unit_price: -5 })).status, 400);
 
+  // New lines follow the same rules as edited ones.
+  assert.equal((await call('POST', path + '/items', { description: 'Mano de obra', unit_price: -5000 })).status, 400);
+  assert.equal((await call('POST', path + '/items', { description: 'Mano de obra', unit_price: 1e20 })).status, 400);
+  const padded = (await call('POST', path + '/items', { description: '  Limpieza  ', unit_price: 0 })).body;
+  assert.equal(padded.items.at(-1).description, 'Limpieza');
+  const blank = (await call('POST', path + '/items', { description: '   ', unit_price: 1000 })).body;
+  assert.equal(blank.items.at(-1).description, 'Mano de obra');
+  const long = (await call('POST', path + '/items', { description: 'x'.repeat(500), unit_price: 1000 })).body;
+  assert.equal(long.items.at(-1).description.length, 200);
+  for (const extra of long.items.slice(1)) await call('DELETE', `${path}/items/${extra.id}`);
+
   // Once sold, lines and customer stay with the sale.
   const inv = (await call('POST', path + '/invoice', { expected_balance: 36000 })).body;
   assert.ok(inv.id);
