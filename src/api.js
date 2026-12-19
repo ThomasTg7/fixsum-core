@@ -173,7 +173,8 @@ add('POST', '/purchase-orders/:id/receive', 'manager', (c) => S.receivePO({ ...c
 add('GET', '/parts-order-list', 'tech', () => S.partsOrderList());
 
 add('GET', '/appointments', 'tech', (c) => S.listAppointments(c.query));
-add('POST', '/appointments', 'tech', (c) => S.bookAppointment(c.body, c.user));
+// The source is set by the server; only MCP bookings are marked as made by AI.
+add('POST', '/appointments', 'tech', (c) => S.bookAppointment({ ...c.body, source: 'staff' }, c.user));
 add('PUT', '/appointments/:id', 'tech', (c) => S.updateAppointment(c.id, c.body));
 
 add('GET', '/reports', 'manager', (c) => S.report(c.query));

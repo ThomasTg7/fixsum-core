@@ -775,6 +775,11 @@ test('agenda: las fechas son válidas y un teléfono compartido exige elegir al 
   const unlinked = await call('POST', '/api/appointments', { ...appointment, phone: '+56 9 4444 3366' });
   assert.equal(unlinked.status, 200);
   assert.equal(unlinked.body.customer_id, null);
+  // Only the MCP server may mark a booking as made by AI.
+  const forged = await call('POST', '/api/appointments', { ...appointment, source: 'ai' });
+  assert.equal(forged.status, 200);
+  assert.equal(forged.body.source, 'staff');
+  assert.equal((await call('PUT', '/api/appointments/' + forged.body.id, { status: 'cancelled' })).status, 200);
 
   const path = '/api/appointments/' + reserved.body.id;
   assert.equal((await call('PUT', path, { starts_at: date + 'T10:67' })).status, 400);
@@ -801,6 +806,7 @@ test('agenda: las fechas son válidas y un teléfono compartido exige elegir al 
     assert.match(conflict.content[0].text, /comparten este teléfono/);
     const accepted = await client.callTool({ name: 'book_appointment', arguments: { ...appointment, phone: first.phone, customer_id: chosen.id } });
     assert.equal(accepted.structuredContent.customer_id, chosen.id);
+    assert.equal((await call('GET', list)).body.find((row) => row.id === accepted.structuredContent.id).source, 'ai');
   } finally {
     await client.close();
   }
